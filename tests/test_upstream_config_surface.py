@@ -10,6 +10,8 @@
 3. 上游可达但这一面缺失（老 checkout / 别的实现）时，只能诚实写
    `config_note`，不许拿 AR 自己的常量补一个"大概是这样"的默认值。
 """
+import os
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -32,8 +34,13 @@ def route_env(monkeypatch):
     return monkeypatch
 
 
+# 占位串只钉"配置键原样透传"，不指认真实目录——可移植写法，公开仓库里
+# 不含任何机器身份；真要把上游库放别处，那是本地 .env 的 LLM_MEMORY_STORE_DIR
+# 该管的事，不进代码。
+_UPSTREAM_STORE_DIR = os.path.expanduser("~/.llm-memory/memory")
+
 _UPSTREAM_CAPS = {
-    "store_dir": "/home/user/.llm-memory/memory",
+    "store_dir": _UPSTREAM_STORE_DIR,
     "dimensions": 512,
     "embedding_model": "bge-m3",
     "chat_model": "gpt-6-luna",
@@ -71,7 +78,7 @@ def test_upstream_answers_for_its_own_config(route_env):
     # 上游那套键**原样**过来：改过名就说明 AR 在解释配置
     assert cfg["dimensions"] == 512
     assert cfg["embedding_model"] == "bge-m3"
-    assert cfg["store_dir"] == "/home/user/.llm-memory/memory"
+    assert cfg["store_dir"] == _UPSTREAM_STORE_DIR
     assert "brief" in cfg["source_types"]
     assert "capabilities" not in cfg and "read_only" not in cfg, "折叠位不该混进配置"
 
