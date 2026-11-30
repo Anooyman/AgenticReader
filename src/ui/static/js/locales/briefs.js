@@ -357,6 +357,9 @@
             // Job card meta lines with inner translated pieces
             { re: /^状态：(.+)$/, repl: statusLine },
             { re: /^耗时 (.+)$/, repl: elapsedLine },
+            { re: /^展开原始明细 \((\d+) 条\)$/, repl: 'Show raw details ($1 items)' },
+            { re: /^展开完整信息$/, repl: 'Show full message' },
+            { re: /^收起明细$/, repl: 'Hide details' },
             { re: /^(\d+) 秒$/, repl: '$1s' },
             { re: /^(\d+) 分 (\d+) 秒$/, repl: '$1m $2s' },
             { re: /^(\d+) 小时 (\d+) 分$/, repl: '$1h $2m' },

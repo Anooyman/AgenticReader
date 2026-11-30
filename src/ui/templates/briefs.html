@@ -3,7 +3,7 @@
 {% block title %}AgenticReader - 每日简报{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/briefs.css?v=14">
+<link rel="stylesheet" href="{{ static_asset('css/briefs.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -320,7 +320,8 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="/static/js/ui-feedback.js?v=1"></script>
-<script src="/static/js/paper-ingest.js?v=3"></script>
-<script src="/static/js/briefs.js?v=15"></script>
+<script src="{{ static_asset('js/ui-feedback.js') }}"></script>
+<script src="{{ static_asset('js/paper-ingest.js') }}"></script>
+<script src="{{ static_asset('js/briefs/jobs-drawer.js') }}"></script>
+<script src="{{ static_asset('js/briefs.js') }}"></script>
 {% endblock %}

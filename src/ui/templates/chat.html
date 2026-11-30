@@ -3,8 +3,8 @@
 {% block title %}AgenticReader - 对话{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/chat-enhanced.css">
-<link rel="stylesheet" href="/static/css/chat.css">
+<link rel="stylesheet" href="{{ static_asset('css/chat-enhanced.css') }}">
+<link rel="stylesheet" href="{{ static_asset('css/chat.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -167,11 +167,14 @@
 <link rel="stylesheet" href="https://unpkg.com/katex@0.16.9/dist/katex.min.css">
 <script src="https://unpkg.com/katex@0.16.9/dist/katex.min.js"></script>
 <script src="https://unpkg.com/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
-<script src="/static/js/ui-feedback.js"></script>
-<script src="/static/js/utils.js"></script>
-<script src="/static/js/ui-components.js"></script>
-<script src="/static/js/pdf-viewer.js"></script>
-<script src="/static/js/paper-ingest.js?v=1"></script>
-<script src="/static/js/chat.js?v=1"></script>
-<script src="/static/js/chat-enhancer.js"></script>
+<script src="{{ static_asset('js/ui-feedback.js') }}"></script>
+<script src="{{ static_asset('js/utils.js') }}"></script>
+<script src="{{ static_asset('js/ui-components.js') }}"></script>
+<script src="{{ static_asset('js/pdf-viewer.js') }}"></script>
+<script src="{{ static_asset('js/paper-ingest.js') }}"></script>
+<script src="{{ static_asset('js/chat/pdf-panel.js') }}"></script>
+<script src="{{ static_asset('js/chat/voice-io.js') }}"></script>
+<script src="{{ static_asset('js/chat/scope-and-tools.js') }}"></script>
+<script src="{{ static_asset('js/chat.js') }}"></script>
+<script src="{{ static_asset('js/chat-enhancer.js') }}"></script>
 {% endblock %}

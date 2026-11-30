@@ -318,9 +318,13 @@
     }
 
     function dateJobStatus(date) {
-        const jobs = state.jobs.filter((j) => (j.kind === 'load_brief_date' && j.target === date) || (j.kind === 'sync_memory' && j.target === date));
-        if (jobs.some((j) => ['failed', 'interrupted'].includes(j.status))) return 'failed';
-        if (jobs.some((j) => ['queued', 'running', 'cancelling'].includes(j.status))) return 'running';
+        // state.jobs 已按创建时间倒序排列；每个 kind 只看最新一条任务，避免旧的失败记录
+        // 在重试进行中或重试成功后仍让日历永久停留在红色异常态。
+        const latestLoad = state.jobs.find((j) => j.kind === 'load_brief_date' && j.target === date);
+        const latestSync = state.jobs.find((j) => j.kind === 'sync_memory' && j.target === date);
+        const candidates = [latestLoad, latestSync].filter(Boolean);
+        if (candidates.some((j) => ['queued', 'running', 'cancelling'].includes(j.status))) return 'running';
+        if (candidates.some((j) => ['failed', 'interrupted'].includes(j.status))) return 'failed';
         return '';
     }
 
@@ -976,69 +980,15 @@
         list.appendChild(frag);
     }
 
-    function jobKindLabel(job) {
-        const kind = String(job.kind || '');
-        const target = String(job.target || '');
-        if (kind === 'load_brief_date') return `整日入简报库 · ${target}`;
-        if (kind === 'process_item') {
-            const type = String(job.item_type || '');
-            if (type === 'pdf_arxiv' || target.match(/^\d{4}\.\d{4,5}$/)) return `深度精析（论文） · ${target}`;
-            return `深度精析（条目） · ${target}`;
-        }
-        if (kind === 'sync_memory') return target === '__all_pending__' ? '补写漏同步摘要 · 全部待补灌摘要' : `补写漏同步摘要 · ${target}`;
-        if (kind === 'render_report') return '生成简报汇总页';
-        return job.title || kind || target || '未命名任务';
-    }
-
     function makeJobCard(job) {
-        const card = dom('div', 'job-card');
-        const top = dom('div', 'job-card-top');
-        const title = dom('div', 'job-card-title', job.title || job.target || job.job_id);
-        const status = pill(JOB_STATUS_LABELS[job.status] || job.status, JOB_STATUS_PILL_CLASS[job.status] || 'state-unloaded');
-        top.appendChild(title);
-        top.appendChild(status);
-
-        const meta = dom('div', 'job-card-meta');
-        meta.appendChild(dom('span', '', jobKindLabel(job)));
-        const time = dom('span', '', formatShortTime(job.created_at || job.started_at || job.finished_at));
-        if (job.started_at && job.finished_at) {
-            time.title = `耗时 ${formatDuration(job.started_at, job.finished_at)}`;
-        }
-        meta.appendChild(time);
-        meta.appendChild(dom('span', '', `状态：${JOB_STATUS_LABELS[job.status] || job.status}`));
-
-        const actions = dom('div', 'job-card-actions');
-        if (job.status === 'queued' || job.status === 'running') {
-            const btn = dom('button', 'btn btn-secondary btn-xs job-cancel-btn', '取消');
-            btn.type = 'button';
-            btn.addEventListener('click', () => jobAction(job.job_id, 'cancel', btn, '取消中…'));
-            actions.appendChild(btn);
-        } else if (job.status === 'cancelling') {
-            actions.appendChild(dom('span', 'btn btn-ghost btn-xs', '取消中…'));
-        } else if (job.status === 'failed' || job.status === 'interrupted') {
-            const btn = dom('button', 'btn btn-secondary btn-xs job-retry-btn', '重试');
-            btn.type = 'button';
-            btn.addEventListener('click', () => jobAction(job.job_id, 'retry', btn, '重排队…'));
-            actions.appendChild(btn);
-            const del = dom('button', 'btn btn-ghost btn-xs job-delete-btn', '删除');
-            del.type = 'button';
-            del.addEventListener('click', () => jobDelete(job.job_id, del));
-            actions.appendChild(del);
-        } else if (job.status === 'done' || job.status === 'cancelled') {
-            // 已结束的都给删——侧栏不是历史档案，攒着旧条目只会让人以为
-            // 系统在积压什么；删除只动账本行，不碰已入库的数据。
-            const del = dom('button', 'btn btn-ghost btn-xs job-delete-btn', '删除');
-            del.type = 'button';
-            del.addEventListener('click', () => jobDelete(job.job_id, del));
-            actions.appendChild(del);
-        }
-
-        card.appendChild(top);
-        card.appendChild(meta);
-        if (job.error) card.appendChild(dom('div', 'job-card-error', job.error));
-        else if (job.detail) card.appendChild(dom('div', 'job-card-detail', job.detail));
-        if (actions.children.length) card.appendChild(actions);
-        return card;
+        return window.BriefsJobsDrawer.createJobCard(job, {
+            dom,
+            pill,
+            formatShortTime,
+            formatDuration,
+            onAction: jobAction,
+            onDelete: jobDelete,
+        });
     }
 
     async function jobDelete(jobId, btn) {

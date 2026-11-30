@@ -7,47 +7,22 @@
 3. 提供命令行和函数调用两种方式
 
 运行方式：
-    python index_document.py
+    python -m src.core.document_management.indexer
     或在代码中调用: await index_pdf_document(pdf_path)
 """
 import asyncio
 import logging
 from pathlib import Path
 from typing import Optional
-import os
 
+from src.config.constants import get_data_root
 # 注意：IndexingAgent 依赖 src.agents（会连带拉起 langgraph），为避免
 # core -> agents 的模块级循环 import 边，这里不做模块级 import：
-# 需要时由 _create_indexing_agent() 在函数体内延迟 import，
+# 需要时由 _default_indexing_agent_factory() 在函数体内延迟 import，
 # 也可由调用方通过 agent_factory 参数注入自定义工厂。
 from src.core.document_management import DocumentRegistry
 
-# 获取 DATA_ROOT，如果导入失败则使用默认值
-try:
-    from src.config.settings import DATA_ROOT
-    if DATA_ROOT is None:
-        DATA_ROOT = "data"
-except (ImportError, AttributeError):
-    DATA_ROOT = "data"
-
-# 确保 DATA_ROOT 是绝对路径
-if not os.path.isabs(DATA_ROOT):
-    # 获取项目根目录（index_document.py 的父目录的父目录的父目录）
-    current_file = Path(__file__)
-    project_root = current_file.parent.parent.parent.parent
-    DATA_ROOT = str(project_root / DATA_ROOT)
-
-# 配置日志
-# 与 core/llm/client.py 等处重复：basicConfig 只在 root 未配置时生效，
-# 谁先 import 谁说话。统一说明见 src/core/llm/client.py:45。
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s - %(message)s'
-)
 logger = logging.getLogger(__name__)
-
-# 调试信息
-logger.debug(f"DATA_ROOT 路径: {DATA_ROOT}")
 
 
 def _default_indexing_agent_factory(provider: str, pdf_preset: str):
@@ -79,12 +54,9 @@ def list_available_pdfs() -> list:
     Returns:
         list: PDF 文件名列表
     """
-    if DATA_ROOT is None:
-        logger.error("❌ DATA_ROOT 未定义")
-        return []
-
+    data_root = get_data_root()
     try:
-        pdf_dir = Path(DATA_ROOT) / "pdf"
+        pdf_dir = data_root / "pdf"
         if not pdf_dir.exists():
             logger.warning(f"⚠️  PDF 目录不存在: {pdf_dir}")
             logger.info("💡 提示: 请创建目录并将 PDF 文件放入其中")
@@ -94,7 +66,7 @@ def list_available_pdfs() -> list:
         return [f.name for f in pdf_files]
     except Exception as e:
         logger.error(f"❌ 列出 PDF 文件失败: {e}")
-        logger.error(f"DATA_ROOT: {DATA_ROOT}")
+        logger.error(f"DATA_ROOT: {data_root}")
         return []
 
 
@@ -147,9 +119,7 @@ async def index_pdf_document(
     Returns:
         bool: 是否成功
     """
-    if DATA_ROOT is None:
-        logger.error("❌ DATA_ROOT 未定义")
-        return False
+    data_root = get_data_root()
 
     # provider 归一交给 resolve_provider：None/空 → 配置链，显式值原样采纳
     from src.config.settings import resolve_provider  # 函数级：与 agents 解耦的纪律一致
@@ -170,13 +140,13 @@ async def index_pdf_document(
 
     # 检查 PDF 文件是否存在
     try:
-        pdf_path = Path(DATA_ROOT) / "pdf" / pdf_name
+        pdf_path = data_root / "pdf" / pdf_name
         if not pdf_path.exists():
             logger.error(f"❌ PDF 文件不存在: {pdf_path}")
             return False
     except Exception as e:
         logger.error(f"❌ 构建 PDF 路径失败: {e}")
-        logger.error(f"DATA_ROOT: {DATA_ROOT}, pdf_name: {pdf_name}")
+        logger.error(f"DATA_ROOT: {data_root}, pdf_name: {pdf_name}")
         return False
 
     logger.info(f"\n📄 开始索引文档: {pdf_name}")
@@ -247,7 +217,7 @@ def select_pdf_interactive() -> Optional[str]:
     if not pdf_files:
         logger.warning("⚠️  data/pdf 目录下没有 PDF 文件")
         logger.info("\n💡 提示:")
-        logger.info(f"   - 请将 PDF 文件放到: {Path(DATA_ROOT) / 'pdf'}")
+        logger.info(f"   - 请将 PDF 文件放到: {get_data_root() / 'pdf'}")
         logger.info("   - 然后重新运行此程序\n")
         return None
 
@@ -322,6 +292,10 @@ async def main_async():
 
 def main():
     """主函数"""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
+    )
     try:
         asyncio.run(main_async())
     except KeyboardInterrupt:

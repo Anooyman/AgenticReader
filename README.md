@@ -76,7 +76,7 @@ AgenticReader 是基于大语言模型（LLM）的智能文档分析与问答工
 调用点各自小心。`local` 仍是有效的逃生口：这不是不许有备用方案，是不许没有备用
 方案却装作有。
 
-上游那侧需要的三个改动（delete facade、`source_type=brief` 枚举、`ingest` 的 `source_id` 透传）**现在都已在上游 main 里**：用户侧自己把它们提交了（`888f966` 把三件全部纳入、`f181999` 补 docs，已推 github/main，HEAD `f181999`；AR 侧探对着新 HEAD 跑也是 15/15 过）。**这是用户侧的提交动作，不是本仓的**——本仓一条都没往上游合。`tools/upstream-patches/` 的副本已删——三件在上游既有，仓内留着没有继续存在的理由，需要回看当年的 diff 时 git 历史里捞。当时的路径是"先在 `/tmp` 干净克隆里叠 01 → 02 → 03 验一遍"（各自 `git apply --check` 干净通过、叠满后上游全量套件 2114 passed / 4 skipped 全绿，pyflakes 门与"不广告破坏性工具"那条 MCP 纪律都没被碰坏），验证完才由用户落进 main，所以现在没有"还得自己打补丁"这回事，也别把这三片当成待办清单。此前那句"三片还停在主干之外、要不要打上由用户自己定"的旧口径一并作废。阶段划分与裁决记录在 [PLAN-MEMORY-CONVERGENCE.md](PLAN-MEMORY-CONVERGENCE.md)。
+上游那侧需要的三个改动（delete facade、`source_type=brief` 枚举、`ingest` 的 `source_id` 透传）**现在都已在上游 main 里**：用户侧自己把它们提交了（`888f966` 把三件全部纳入、`f181999` 补 docs，已推 github/main，HEAD `f181999`；AR 侧探对着新 HEAD 跑也是 15/15 过）。**这是用户侧的提交动作，不是本仓的**——本仓一条都没往上游合。`tools/upstream-patches/` 的副本已删——三件在上游既有，仓内留着没有继续存在的理由，需要回看当年的 diff 时 git 历史里捞。当时的路径是"先在 `/tmp` 干净克隆里叠 01 → 02 → 03 验一遍"（各自 `git apply --check` 干净通过、叠满后上游全量套件 2114 passed / 4 skipped 全绿，pyflakes 门与"不广告破坏性工具"那条 MCP 纪律都没被碰坏），验证完才由用户落进 main，所以现在没有"还得自己打补丁"这回事，也别把这三片当成待办清单。此前那句"三片还停在主干之外、要不要打上由用户自己定"的旧口径一并作废。阶段划分与裁决记录在 [docs/PLAN-MEMORY-CONVERGENCE.md](docs/PLAN-MEMORY-CONVERGENCE.md)。
 
 ### ♻️ 存量重灌（Phase 3 · `python -m src.memory.converge`）
 
@@ -198,7 +198,8 @@ python main.py
 ### 运行测试
 
 ```bash
-pytest                     # 全量：缺少 LLM 凭据时，需要真实调用的脚本式测试自动 skip（credential-free 可跑）
+pytest                         # 离线回归套件（unit/ + memory/ + api/，默认跳过 integration/ 防误调真实 API 或改写 data/）
+pytest --run-live              # 显式运行 tests/integration/ 下依赖真实 LLM/Embedding 的集成测试
 python tests/test_imports.py   # 零依赖 import 冒烟，不联网不调 LLM
 ```
 
@@ -282,8 +283,8 @@ python tests/test_imports.py   # 零依赖 import 冒烟，不联网不调 LLM
 > 该能力缺位是裁决而非 regression，日后别找回来。
 
 **两个常见误解**
-- **没有 `LOGGING_LEVEL` 环境变量**：代码不读取它。应用日志级别写死在 `src/core/llm/client.py` 的 `logging.basicConfig(level=logging.INFO)`（全仓共 5 处同样的 basicConfig，只有第一个生效的算数），调 DEBUG 改这些行；uvicorn 自身的访问日志级别则读 `data/config/app_config.json` 的 `log_level` 键（`src/ui/run_server.py:resolve_log_level`，/config 页写入的就是这个键，无效值按 info 处理）。
-- **没有前端会话存储**：会话一律服务端落盘，localStorage 仅保存界面偏好（`base.html` 的 `AgenticReader_theme` 与 `AgenticReader_lang` 键）。
+- **没有 `LOGGING_LEVEL` 环境变量**：代码不读取它。应用日志只在进程入口初始化（`main.py`、`src/ui/backend/app.py` lifespan 及独立 CLI 的 `main()`，`src/core/*` 库模块不在 import 期抢占 `logging.basicConfig`）；uvicorn 自身的访问日志级别则读 `data/config/app_config.json` 的 `log_level` 键（`src/ui/run_server.py:resolve_log_level`，/config 页写入的就是这个键，无效值按 info 处理）。
+- **没有前端会话存储**：会话一律服务端落盘，localStorage 仅保存界面偏好（`base.html` 的 `AgenticReader_theme` 与 `AgenticReader_lang` 键）；模板静态资源统一由 `pages.py` 的 `asset_url()` 自动附加文件 `mtime` 缓存戳。
 
 ---
 
@@ -320,15 +321,21 @@ AgenticReader/
 ├── src/ui/
 │   ├── run_server.py           # 启动入口（HOST/PORT、回环安全默认）
 │   ├── backend/                # app.py（lifespan 起 job_runner + chat_ingest 两车道）、config.py
-│   │   ├── api/                # pages（页面路由；/memory 302 到 /briefs）、websocket（/ws/chat）、v1/（documents chat pdf
-│   │   │                       #   structure config sessions data·data_storage·data_ops·data_common
-│   │   │                       #   briefs jobs memory speech）
+│   │   ├── api/                # pages（页面路由 + asset_url 自动缓存戳；/memory 302 到 /briefs）、
+│   │   │                       #   websocket（/ws/chat）、v1/（documents chat pdf structure config
+│   │   │                       #   sessions data/{documents,storage,ops,common} briefs jobs memory speech）
 │   │   └── services/           # chat_service（走 Orchestrator）、session_manager、chat_ingest、
-│   │                           #   job_runner、memory_browse、task_service、briefs_data
+│   │                           #   job_runner、memory_browse、task_service、briefs_data、
+│   │                           #   app_config_service、indexing_service
 │   ├── templates/              # base dashboard chat config manage structure_editor briefs
-│   └── static/                 # css/（chat manage dashboard briefs …）js/（api chat i18n locales
-│                               #   chat-enhancer manage config dashboard briefs …）
-├── src/utils/                  # json_io（write_json_atomic 唯一实现）、path_guard（safe_path 防目录穿越）等
+│   └── static/                 # css/（chat manage dashboard briefs …）js/（api i18n locales
+│                               #   chat+chat/{pdf-panel,voice-io,scope-and-tools}
+│                               #   manage+manage/{memory-tab,pending-pdfs}
+│                               #   briefs+briefs/jobs-drawer config dashboard …）
+├── src/utils/                  # json_io（write_json_atomic 唯一实现）、path_guard、ssrf_guard、helpers 等
+├── tests/                      # unit/（核心与 PDF 语料库）、memory/（对话与简报记忆）、api/（UI 路由与静态资源）、
+│                               #   integration/（真实 LLM 集成测试，需 --run-live）
+├── docs/                       # 阶段架构蓝图与裁决归档（PLAN-MEMORY-CONVERGENCE.md）
 └── data/                       # 运行时数据（见下）
 ```
 
@@ -375,7 +382,7 @@ briefs     GET  /dates /cards /memory-status   POST /load /sync-memory /light-lo
                 # GET /memory-status 支持 include_meta=1 返回 storage_mode、上游行数、HTML 日期覆盖与队列统计
                 # AATF 行读不出来时不会报成「0 行＝都没入库」：响应仍 200、仍带 dates，另加 degraded:true 与 read_errors；下一次读成功这两个键自动消失
                POST /fetch-pdf                 # 论文 PDF 拉进 data/pdf 并触发后台索引
-jobs       GET  ""                         POST /{job_id}/retry /cancel
+jobs       GET  ""                         POST /{job_id}/retry /cancel  DELETE /{job_id}
 memory     GET  /overview /namespace/{ns}  POST /search
            DELETE /item/{id} /namespace/{ns}/source/{source_id} /namespace/{ns}
                  # 收敛注记：写/读/删已按 gateway 的 auto 路由选上游——三种 DELETE

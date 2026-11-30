@@ -1,12 +1,12 @@
 """FastAPI 应用主入口"""
 
 import asyncio
+import logging
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 
 # 添加项目根目录到 sys.path
@@ -16,7 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from .config import (
     APP_NAME, APP_VERSION, DEBUG, CORS_ORIGINS, CORS_ALLOW_CREDENTIALS,
-    TEMPLATES_DIR, STATIC_DIR,
+    STATIC_DIR,
 )
 
 
@@ -30,6 +30,11 @@ async def lifespan(app: FastAPI):
       src.memory。只写 memory、不碰 queue，单独一条——挤在同一条队列里会
       被一个 30 分钟的 PDF 任务堵死。
     """
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
+        )
     print(f"🚀 {APP_NAME} v{APP_VERSION} 正在启动...")
     print(f"📁 项目根目录: {PROJECT_ROOT}")
 
@@ -86,15 +91,11 @@ app.add_middleware(
 # 静态文件
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# 模板
-templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
-
 # 导入并注册路由
 from .api import pages, websocket
 from .api.v1 import (
     documents, chat, pdf, structure, config, sessions,
-    data, data_storage, data_ops,
-    briefs, jobs, memory, speech,
+    data, briefs, jobs, memory, speech,
 )
 
 app.include_router(pages.router, tags=["Pages"])
@@ -105,12 +106,7 @@ app.include_router(pdf.router, prefix="/api/v1/pdf", tags=["PDF"])
 app.include_router(structure.router, prefix="/api/v1/structure", tags=["Structure"])
 app.include_router(config.router, prefix="/api/v1/config", tags=["Config"])
 app.include_router(sessions.router, prefix="/api/v1/sessions", tags=["Sessions"])
-# /data 页后端按职责拆为三模块（REFACTOR_REPORT P2-4）：documents 域在
-# data.py，存储域在 data_storage.py，任务运维域在 data_ops.py；
-# 三者共用同一前缀与 tag，路由逐条与拆分前一致。
 app.include_router(data.router, prefix="/api/v1/data", tags=["Data Management"])
-app.include_router(data_storage.router, prefix="/api/v1/data", tags=["Data Management"])
-app.include_router(data_ops.router, prefix="/api/v1/data", tags=["Data Management"])
 app.include_router(briefs.router, prefix="/api/v1/briefs", tags=["Briefs"])
 app.include_router(jobs.router, prefix="/api/v1/jobs", tags=["Jobs"])
 app.include_router(memory.router, prefix="/api/v1/memory", tags=["Memory"])

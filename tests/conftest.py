@@ -1,30 +1,29 @@
 """
-pytest 全局配置：为依赖真实 LLM / Embedding 凭据的测试文件做自动跳过。
+pytest 全局配置：测试分层隔离与外部依赖保护。
 
-背景：
-    tests/ 下大部分脚本式测试（test_llm_client.py、test_answer_agent.py 等）
-    在运行时会真实调用 LLM 服务，没有 API key 的机器上必然失败。
-    这里在收集阶段统一处理：缺少凭据时给对应用例打上 skip 标记，
-    而不是让它们报错，方便本地 / CI 跑纯逻辑用例。
+测试目录分层：
+    - tests/test_imports.py  —— 顶层模块导入冒烟
+    - tests/unit/            —— 纯离线单测（核心底座、PDF 语料库、Agent 逻辑、Pipeline）
+    - tests/memory/          —— 对话与每日简报记忆子系统（src/memory 及上游门面/收敛契约）
+    - tests/api/             —— Web UI FastAPI 路由与前后端契约测试
+    - tests/integration/     —— 需要真实 LLM / Embedding 调用并可能读写本地索引的集成测试
 
-凭据判定依据 src/config/settings.py 里 LLM_CONFIG / LLM_EMBEDDING_CONFIG
-实际读取的环境变量（未新增任何自定义开关）：
-    CHAT_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / EMBEDDING_API_KEY
+默认策略：
+    `pytest` 默认跳过 `tests/integration/`（即便本地 `.env` 配了 API Key，也不会在日常回归
+    中误打线上 API 或污染仓库真实的 `data/vector_db/`）。需要跑真实集成测试时，显式传入
+    `pytest --run-live`（或设置环境变量 `RUN_LIVE_TESTS=1`）。
 """
 import os
 
 import pytest
 
-# settings.py 实际读取的凭据类环境变量
 LLM_CREDENTIAL_ENVS = (
-    "CHAT_API_KEY",       # Azure OpenAI / 通用 chat 配置
-    "OPENAI_API_KEY",     # OpenAI 直连
-    "GEMINI_API_KEY",     # Gemini 直连
-    "EMBEDDING_API_KEY",  # 向量 embedding 服务
+    "CHAT_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "EMBEDDING_API_KEY",
 )
 
-# 需要真实 LLM / Embedding 调用的测试文件（文件名 -> 跳过原因）
-# 其余测试文件视为离线可跑（纯逻辑 / mock / 纯打印模拟），不做跳过
 LLM_DEPENDENT_FILES = {
     "test_answer_agent.py": "需要真实 LLM 凭据",
     "test_indexing_agent.py": "需要真实 LLM 凭据（解析与向量化）",
@@ -38,8 +37,16 @@ LLM_DEPENDENT_FILES = {
     "test_vector_db_content.py": "需要 Embedding 凭据",
 }
 
-# 上述文件的模块名（不含 .py），供 fixture 二次兜底
 LLM_DEPENDENT_STEMS = {name[:-3] for name in LLM_DEPENDENT_FILES}
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-live",
+        action="store_true",
+        default=False,
+        help="运行 tests/integration/ 下依赖真实 LLM/Embedding 服务的集成测试",
+    )
 
 
 def has_llm_credentials() -> bool:
@@ -47,57 +54,58 @@ def has_llm_credentials() -> bool:
     return any(os.environ.get(key) for key in LLM_CREDENTIAL_ENVS)
 
 
+def is_live_enabled(config) -> bool:
+    if config.getoption("--run-live", default=False):
+        return True
+    return (os.environ.get("RUN_LIVE_TESTS") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def pytest_collection_modifyitems(config, items):
-    """收集阶段：缺凭据时对 LLM 依赖文件的用例自动加 skip 标记"""
-    if has_llm_credentials():
-        return
+    """收集阶段：默认跳过 integration 用例；开启 --run-live 时仍校验凭据。"""
+    live_enabled = is_live_enabled(config)
+    creds_ok = has_llm_credentials()
+
     for item in items:
-        # pytest 9 起 item.fspath 已被移除，改用 item.path（pathlib.Path）
         path = getattr(item, "path", None)
         filename = path.name if path is not None else ""
+        in_integration = path is not None and "integration" in path.parts
         reason = LLM_DEPENDENT_FILES.get(filename)
-        if reason is not None:
-            item.add_marker(
-                pytest.mark.skip(
-                    reason=f"{reason}；缺少环境变量 {list(LLM_CREDENTIAL_ENVS)} 之一，跳过"
+
+        if in_integration or reason is not None:
+            if not live_enabled:
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason="集成测试默认跳过（避免误调真实 LLM 或改写 data/）；显式传 --run-live 执行"
+                    )
                 )
-            )
+            elif not creds_ok:
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason=f"{reason or '需要真实 LLM 凭据'}；缺少环境变量 {list(LLM_CREDENTIAL_ENVS)} 之一"
+                    )
+                )
 
 
 @pytest.fixture(autouse=True)
 def skip_without_llm_credentials(request):
-    """兜底：即便用例通过其他方式被直接收集，也避免在无凭据时真实发起 LLM 调用"""
+    """兜底：单文件指定执行时同样遵守 --run-live 与凭据守卫"""
     nodeid = getattr(getattr(request, "node", None), "nodeid", "") or ""
     module = nodeid.split("::")[0].split("/")[-1]
-    if module[:-3] in LLM_DEPENDENT_STEMS and not has_llm_credentials():
-        pytest.skip("缺少 LLM 凭据环境变量，跳过依赖真实 LLM 的用例")
+    if module[:-3] in LLM_DEPENDENT_STEMS:
+        if not is_live_enabled(request.config):
+            pytest.skip("集成测试默认跳过；请传 --run-live 执行")
+        if not has_llm_credentials():
+            pytest.skip("缺少 LLM 凭据环境变量，跳过依赖真实 LLM 的用例")
 
 
 @pytest.fixture(autouse=True)
 def _memory_upstream_off_by_default(monkeypatch):
-    """测试期**默认**把上游 LLM-Memory 的寻址掐掉，除非这条用例自己把它接上。
-
-    起因很实际：有人在 shell 里 `export LLM_MEMORY_REPO=...` 之后跑测试，
-    那一轮就从"离线跑逻辑"变成"读写你机器上那个真库"——慢是真慢（一次
-    `all_rows` 就是五千多行），更糟的是失败原因长得像被测代码有 bug，其实
-    只是运行环境和别人共用了一个存储。路由测试自己会 `setenv`，那是它们的
-    自由；剩下的用例一个都不该被卷进去。
-
-    这里三件事一起做，少一件都还不算离线：
-      * 掐 `LLM_MEMORY_REPO` —— 没有寻址就没有客户端
-      * 掐 `LLM_MEMORY_MCP_ENABLED` —— 决策面也不该在测试里拉起子进程
-      * 把 `upstream._client` 归零 —— 它是进程级单例，前面某个用例留下的
-        真客户端会让这一条测试哪怕 env 已经没了还在用它
-
-    想要上游的用例请自己显式 `monkeypatch.setenv(...)` + 假 `_client`，
-    顺序上它们在这个 fixture 之后跑，覆盖了这里掐掉的东西——这正是要的
-    默认：**离线是默认值，接上游是个要写明白的选择。**
-    """
+    """测试期默认关闭上游 LLM-Memory 寻址，避免单测误连本机真实库。"""
     monkeypatch.delenv("LLM_MEMORY_REPO", raising=False)
     monkeypatch.delenv("LLM_MEMORY_MCP_ENABLED", raising=False)
     try:
         from src.memory import upstream
 
         monkeypatch.setattr(upstream, "_client", None, raising=False)
-    except Exception:  # noqa: BLE001 —— 记忆层根本没装上的环境里也别拦测试
+    except Exception:  # noqa: BLE001
         pass

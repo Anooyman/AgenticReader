@@ -1,13 +1,9 @@
-import fitz  # 导入pymupdf库，它在导入时别名为fitz
-import json
 import os
 import unicodedata
 import re
 import logging
-from typing import List, Optional, Dict, Any
+from typing import List, Dict, Any
 
-# 导入新的工具库
-from .file_operations import SafeFileOperations
 from .error_handler import retry_on_error, error_context
 from .exceptions import FileProcessingError
 
@@ -80,6 +76,7 @@ def pdf_to_images(pdf_path: str, output_folder: str, dpi: int = 300, quality: st
         FileProcessingError: PDF处理失败
     """
     import time
+    import fitz  # 延迟导入 PyMuPDF，避免非渲染调用方拉起原生扩展
     start_time = time.time()
 
     try:
@@ -90,17 +87,10 @@ def pdf_to_images(pdf_path: str, output_folder: str, dpi: int = 300, quality: st
         # 确保输出目录存在
         logger.debug(f"准备创建输出目录: {output_folder}")
         try:
-            # 使用 is_directory=True 参数明确指定这是目录路径
-            SafeFileOperations.ensure_directory(output_folder)
+            os.makedirs(output_folder, exist_ok=True)
             logger.info(f"输出目录已准备: {output_folder}")
         except Exception as e:
-            logger.error(f"创建输出目录失败: {output_folder}, 错误: {e}")
-            # 尝试直接使用os.makedirs作为备用方案
-            try:
-                os.makedirs(output_folder, exist_ok=True)
-                logger.info(f"使用备用方法创建目录成功: {output_folder}")
-            except Exception as backup_e:
-                raise FileProcessingError(f"无法创建输出目录: {backup_e}", "DIRECTORY_CREATION_ERROR")
+            raise FileProcessingError(f"无法创建输出目录: {e}", "DIRECTORY_CREATION_ERROR")
 
         # 导入常量配置
         from src.config.constants import PDFConstants
@@ -193,87 +183,6 @@ def pdf_to_images(pdf_path: str, output_folder: str, dpi: int = 300, quality: st
     except Exception as e:
         raise FileProcessingError(f"PDF转图片失败: {e}", "PDF_CONVERSION_ERROR")
 
-def extract_page_num(path: str) -> Optional[str]:
-    """
-    从图片路径中提取页码数字。
-    Extract page number from image file path.
-    Args:
-        path (str): 图片文件路径。
-    Returns:
-        Optional[str]: 提取到的页码数字，未找到则为 None。
-    """
-    file_name = os.path.basename(path)
-    pattern = r'\d+'
-    match = re.search(pattern, file_name)
-
-    if match:
-        number = match.group(0)
-        logger.debug(f"Extracted page number {number} from {file_name}")
-        return number
-    else:
-        logger.warning(f"未找到数字 in {file_name}。")
-        return None
-
-def extract_data_from_LLM_res(content: str) -> Optional[Dict[str, Any]]:
-    """
-    从LLM响应中提取JSON数据，安全地解析各种格式
-
-    Args:
-        content: LLM响应内容，可能包含JSON格式或markdown代码块中的JSON
-
-    Returns:
-        dict: 解析后的数据，失败时返回None
-    """
-    data = None
-
-    # 如果输入为空或None，直接返回None
-    if not content:
-        logger.warning("extract_data_from_LLM_res: 输入内容为空")
-        return None
-
-    try:
-        # 首先尝试直接解析JSON
-        data = json.loads(content)
-        logger.debug("成功直接解析JSON内容")
-        return data
-    except json.JSONDecodeError as e:
-        logger.debug(f"直接JSON解析失败: {e}，尝试从markdown代码块中提取")
-
-        # 尝试从markdown代码块中提取JSON
-        # 支持多种可能的代码块格式
-        patterns = [
-            r'```json\n(.*?)```',      # 标准json代码块
-            r'```\n(.*?)```',          # 普通代码块
-            r'`([^`]*)`',              # 单行代码块
-        ]
-
-        for pattern in patterns:
-            try:
-                match = re.search(pattern, content, re.DOTALL)
-                if match:
-                    json_str = match.group(1).strip()
-                    logger.debug(f"从代码块中提取到内容: {json_str[:100]}...")
-
-                    # 安全地尝试解析提取的JSON字符串
-                    data = json.loads(json_str)
-                    logger.debug("成功从代码块中解析JSON")
-                    return data
-
-            except json.JSONDecodeError as parse_error:
-                logger.warning(f"代码块JSON解析失败 (pattern: {pattern}): {parse_error}")
-                continue
-            except Exception as unexpected_error:
-                logger.error(f"提取JSON时发生意外错误: {unexpected_error}")
-                continue
-
-        # 如果所有方法都失败了，记录警告并返回None
-        logger.warning("无法从内容中提取有效的JSON数据")
-        logger.debug(f"原始内容: {content[:200]}...")
-
-    except Exception as e:
-        logger.error(f"extract_data_from_LLM_res发生意外错误: {e}")
-
-    return None
 
 def full_to_half(text: str) -> str:
     """

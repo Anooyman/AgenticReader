@@ -73,8 +73,8 @@ class DocumentRegistry:
             registry_path: 注册表文件路径（默认使用DATA_ROOT/doc_registry.json）
         """
         if registry_path is None:
-            from src.config.settings import DATA_ROOT
-            self.registry_path = Path(DATA_ROOT) / "doc_registry.json"
+            from src.config.settings import resolve_effective_data_root
+            self.registry_path = resolve_effective_data_root() / "doc_registry.json"
         else:
             self.registry_path = Path(registry_path)
 

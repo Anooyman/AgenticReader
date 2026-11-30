@@ -3,7 +3,7 @@
 {% block title %}AgenticReader - 数据管理{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/manage.css">
+<link rel="stylesheet" href="{{ static_asset('css/manage.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -243,8 +243,10 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="/static/js/ui-feedback.js?v=6"></script>
-<script src="/static/js/utils.js?v=6"></script>
-<script src="/static/js/ui-components.js?v=6"></script>
-<script src="/static/js/manage.js?v=9"></script>
+<script src="{{ static_asset('js/ui-feedback.js') }}"></script>
+<script src="{{ static_asset('js/utils.js') }}"></script>
+<script src="{{ static_asset('js/ui-components.js') }}"></script>
+<script src="{{ static_asset('js/manage/memory-tab.js') }}"></script>
+<script src="{{ static_asset('js/manage/pending-pdfs.js') }}"></script>
+<script src="{{ static_asset('js/manage.js') }}"></script>
 {% endblock %}

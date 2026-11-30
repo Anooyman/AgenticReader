@@ -128,34 +128,6 @@ def retry_on_error(max_retries: int = 3,
     return decorator
 
 
-def safe_execute(func: Callable,
-                *args,
-                default_value: Any = None,
-                context: str = "",
-                log_errors: bool = True,
-                **kwargs) -> Any:
-    """
-    安全执行函数，捕获异常并返回默认值
-
-    Args:
-        func: 要执行的函数
-        *args: 函数的位置参数
-        default_value: 发生异常时返回的默认值
-        context: 错误上下文
-        log_errors: 是否记录错误日志
-        **kwargs: 函数的关键字参数
-
-    Returns:
-        函数执行结果或默认值
-    """
-    try:
-        return func(*args, **kwargs)
-    except Exception as e:
-        if log_errors:
-            logger.error(f"安全执行失败 - {context}: {e}")
-        return default_value
-
-
 @contextmanager
 def error_context(context_name: str,
                  reraise: bool = True,
@@ -191,6 +163,3 @@ def error_context(context_name: str,
         if reraise:
             raise
 
-
-# 全局错误处理器实例
-global_error_handler = ErrorHandler("LLMReader.Global")

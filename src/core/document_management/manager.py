@@ -9,14 +9,14 @@
 4. 从 DocumentRegistry 中注销文档
 
 运行方式：
-    python -m src.core.processing.manage_documents
+    python -m src.core.document_management.manager
     或在代码中调用相关函数
 """
 import logging
 from pathlib import Path
 from typing import Dict
-import os
 
+from src.config.constants import get_data_root
 from src.core.document_management import DocumentRegistry
 # 删除的唯一权威实现（REFACTOR_REPORT P2-1）：registry 注销、索引目录删除、
 # brief 文件清理都只在 delete_service 里做，CLI 与 UI 共用同一路。
@@ -26,32 +26,7 @@ from src.core.document_management.delete_service import (
     document_paths,
 )
 
-# 获取 DATA_ROOT，如果导入失败则使用默认值
-try:
-    from src.config.settings import DATA_ROOT
-    if DATA_ROOT is None:
-        DATA_ROOT = "data"
-except (ImportError, AttributeError):
-    DATA_ROOT = "data"
-
-# 确保 DATA_ROOT 是绝对路径
-if not os.path.isabs(DATA_ROOT):
-    # 获取项目根目录（manage_documents.py 的父目录的父目录的父目录）
-    current_file = Path(__file__)
-    project_root = current_file.parent.parent.parent.parent
-    DATA_ROOT = str(project_root / DATA_ROOT)
-
-# 配置日志
-# 与 core/llm/client.py 等处重复：basicConfig 只在 root 未配置时生效，
-# 谁先 import 谁说话。统一说明见 src/core/llm/client.py:45。
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s - %(message)s'
-)
 logger = logging.getLogger(__name__)
-
-# 调试信息
-logger.debug(f"DATA_ROOT 路径: {DATA_ROOT}")
 
 
 def print_section(title: str):
@@ -85,10 +60,6 @@ def get_document_files(doc_name: str) -> Dict[str, Path]:
         logger.error("文档名称为空")
         return {}
 
-    if DATA_ROOT is None:
-        logger.error("DATA_ROOT 未定义")
-        return {}
-
     try:
         # 向量库/摘要路径统一由 constants helper 生成（历史上这里手抄过后缀，
         # 与索引落盘处必须一致）；目录穿越校验在 document_paths 内部过 safe_path
@@ -104,7 +75,7 @@ def get_document_files(doc_name: str) -> Dict[str, Path]:
         return files
     except Exception as e:
         logger.error(f"获取文档文件路径失败: {e}")
-        logger.error(f"DATA_ROOT: {DATA_ROOT}, doc_name: {doc_name}")
+        logger.error(f"DATA_ROOT: {get_data_root()}, doc_name: {doc_name}")
         return {}
 
 
@@ -444,6 +415,10 @@ def interactive_manage():
 
 def main():
     """主函数"""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
+    )
     try:
         interactive_manage()
     except KeyboardInterrupt:

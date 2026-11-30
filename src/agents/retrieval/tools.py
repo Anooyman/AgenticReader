@@ -178,7 +178,7 @@ class RetrievalTools:
                 "metadata": {"reason": "选择这些章节的原因"}
             }
         """
-        from src.utils.helpers import extract_data_from_LLM_res
+        from src.agents.common.json_utils import parse_llm_json
         from src.agents.common.prompts import CommonRole
         from ..common.tool_response_format import create_metadata_response
 
@@ -210,7 +210,7 @@ class RetrievalTools:
                 }
             )
 
-            response_data = extract_data_from_LLM_res(response)
+            response_data = parse_llm_json(response, expect=dict, default={}) or {}
             title_list = response_data.get("title", [])
             reason = response_data.get("reason", "未提供选择原因")
 

@@ -1467,8 +1467,32 @@
     background: var(--state-error-bg);
     border: 1px solid var(--state-error-border);
     border-radius: 5px;
-    padding: 5px 8px;
+    padding: 6px 8px;
     word-break: break-word;
+    line-height: 1.45;
+}
+
+.job-msg-raw {
+    max-height: 180px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    padding-right: 4px;
+}
+
+.job-msg-toggle {
+    margin-top: 4px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    opacity: 0.85;
+    font-size: 0.7rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.job-msg-toggle:hover {
+    opacity: 1;
 }
 
 .job-card-actions {

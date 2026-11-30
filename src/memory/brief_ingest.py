@@ -346,33 +346,63 @@ async def load_brief_date_upstream(
         return {"loaded": False, "skipped": True, "errors": []}
 
     sem = asyncio.Semaphore(_brief_concurrency())
+    # 系统级故障熔断：上游端点不可达或连续多次硬超时（且尚无任何卡片成功）时，
+    # 立即中止后续排队卡片，避免 20–50 张卡逐波卡满 600s 拖死整条任务队列。
+    abort_reason: Optional[str] = None
+    consecutive_timeouts = 0
+    any_succeeded = False
 
     async def one(card):
         """一张卡的全部事务：staging → ingest → 记账。返回值
         (新增没, 该卡的错误列表)，错误留在自己的返回值里，聚合时按序。"""
+        nonlocal abort_reason, consecutive_timeouts, any_succeeded
         item_id = str(card.get("item_id") or "")
         if not item_id:
             return False, ["跳过一张缺 item_id 的卡片"]
         async with sem:
+            if abort_reason is not None:
+                return False, []
             try:
                 payload = await upstream.upstream_ingest(
                     _stage_brief_card(card), "brief", NAMESPACE_AATF, item_id)
             except Exception as e:  # noqa: BLE001 —— 单卡失败不打断整天
                 logger.warning("上游轻量入库 %s 失败: %s", item_id, e)
                 return False, [f"{item_id}: {e}"]
-        if not payload.get("available"):
-            # 上游可用但这一单没写成：如实记一笔，不去写本地。
-            return False, [f"{item_id}: {payload.get('note') or payload.get('error') or '无 note'}"]
-        report = payload.get("report") if isinstance(payload.get("report"), dict) else payload
-        added = int(report.get("chunks_added") or 0)
-        logger.info("上游轻量入库 %s：%s 新增 %s / 跳过 %s",
-                    item_id, NAMESPACE_AATF, added,
-                    int(report.get("chunks_skipped") or 0))
-        return added > 0, []
+            if not payload.get("available"):
+                note = payload.get("note") or payload.get("error") or "无 note"
+                if payload.get("endpoint_unreachable"):
+                    if abort_reason is None:
+                        abort_reason = note
+                    return False, [f"{item_id}: {note}"]
+                if payload.get("error") == "TimeoutError" and not any_succeeded:
+                    consecutive_timeouts += 1
+                    if consecutive_timeouts >= 3 and abort_reason is None:
+                        abort_reason = f"连续 {consecutive_timeouts} 张卡片上游 ingest 超时，已熔断中止剩余卡片"
+                # 上游可用但这一单没写成：如实记一笔，不去写本地。
+                return False, [f"{item_id}: {note}"]
+            consecutive_timeouts = 0
+            report = payload.get("report") if isinstance(payload.get("report"), dict) else payload
+            failed_chunks = report.get("chunks_failed")
+            if failed_chunks:
+                added = int(report.get("chunks_added") or 0)
+                if added > 0:
+                    any_succeeded = True
+                return added > 0, [
+                    f"{item_id}: 上游抽取/向量化部分失败（{len(failed_chunks)} 个分块未写入）"
+                ]
+            any_succeeded = True
+            added = int(report.get("chunks_added") or 0)
+            logger.info("上游轻量入库 %s：%s 新增 %s / 跳过 %s",
+                        item_id, NAMESPACE_AATF, added,
+                        int(report.get("chunks_skipped") or 0))
+            return added > 0, []
 
     outcomes = await asyncio.gather(*(one(card) for card in cards))
     loaded_any = any(added for added, _ in outcomes)
     errors = [err for _, errs in outcomes for err in errs]
+    if abort_reason and len(cards) > len(errors):
+        skipped_n = len(cards) - len(errors)
+        errors.append(f"已熔断跳过其余 {skipped_n} 张待处理卡片（原因：{abort_reason}）")
 
     return {"loaded": loaded_any, "skipped": not loaded_any and not errors,
             "errors": errors}

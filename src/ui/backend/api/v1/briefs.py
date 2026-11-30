@@ -308,20 +308,14 @@ def _index_status_of(doc_name_no_suffix: str) -> tuple[str, str]:
 
 
 def _start_index_task(background_tasks: BackgroundTasks, doc_name: str) -> None:
-    """接上 documents 的同一条索引后台流。
-
-    provider=None 走 settings.resolve_provider 链（/config → env → openai），
-    本文件别的地方也不自己写死 provider。preset 取 /config 页当前值——
-    fetch-pdf 下的论文与手动上传的是同一类活，没有理由独享 "high" 这个
-    写死值（documents.py 那边同样是配置驱动）。
-    """
-    from src.ui.backend.api.v1.documents import _index_document_task
+    """将下载好的论文 PDF 排入后台索引任务（写入本地 PDF 语料库）。"""
+    from src.ui.backend.api.v1 import documents
     try:
-        from src.ui.backend.api.v1.config import get_current_pdf_preset
-        preset = get_current_pdf_preset()
+        from src.ui.backend.api.v1 import config as uiconfig
+        preset = uiconfig.get_current_pdf_preset()
     except Exception:  # noqa: BLE001 - 配置层出问题时退到默认，别挡住入库
         preset = "high"
-    background_tasks.add_task(_index_document_task, doc_name=doc_name,
+    background_tasks.add_task(documents._index_document_task, doc_name=doc_name,
                               provider=None, pdf_preset=preset)
 
 

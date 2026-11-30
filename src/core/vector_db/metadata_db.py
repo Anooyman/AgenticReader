@@ -44,10 +44,11 @@ class MetadataVectorDB:
     """
 
     def __init__(self):
-        """初始化元数据向量数据库"""
-        from src.config.settings import DATA_ROOT
+        """初始化元数据向量数据库（PDF 语料库侧独立索引，与对话/简报记忆库隔离）"""
+        from src.config.settings import resolve_effective_data_root
+        from src.config.constants import PathConstants
 
-        self.index_path = Path(DATA_ROOT) / "vector_db" / "_metadata"
+        self.index_path = resolve_effective_data_root() / PathConstants.VECTOR_DB_DIR / "_metadata"
         self.vector_client = None
         self._initialize()
 

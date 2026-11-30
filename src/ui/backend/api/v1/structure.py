@@ -188,7 +188,7 @@ async def _rebuild_background(task_id: str, doc_name: str, pdf_path: Path):
     """
     try:
         from src.agents.indexing import IndexingAgent
-        from .config import load_config
+        from ...services.app_config_service import load_config
 
         # 更新任务进度
         task_manager.update_task(task_id, progress=10, status="running")

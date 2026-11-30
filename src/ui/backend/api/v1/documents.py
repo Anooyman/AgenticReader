@@ -220,36 +220,15 @@ async def index_document(
 
 
 async def _index_document_task(doc_name: str, provider: str, pdf_preset: str):
-    """后台索引任务"""
-    try:
-        print(f"📄 开始索引文档: {doc_name}")
+    """后台索引任务（委托 services.indexing_service）"""
+    from ...services.indexing_service import run_index_document_task
 
-        from src.agents.indexing import IndexingAgent
-
-        # 去掉 .pdf 后缀
-        doc_name_clean = normalize_doc_name(doc_name)  # 统一口径：只在结尾剥一次，不吞名字中间的 .pdf
-        pdf_path = PDF_DIR / doc_name
-
-        # 创建索引代理
-        indexing_agent = IndexingAgent(provider=resolve_provider(provider), pdf_preset=pdf_preset)
-
-        # 执行索引（初始 state 由 IndexingAgent.index_document 统一构造，
-        # 其中包含 doc_type——历史上这里手拼 state 漏了 doc_type）
-        result = await indexing_agent.index_document(
-            doc_name=doc_name_clean,
-            doc_path=str(pdf_path),
-            doc_type="pdf",
-        )
-
-        if result.get("is_complete"):
-            print(f"✅ 文档索引完成: {doc_name}")
-        else:
-            print(f"❌ 文档索引失败: {doc_name}, 错误: {result.get('error') or '未知错误'}")
-
-    except Exception as e:
-        print(f"❌ 索引任务执行失败: {e}")
-        import traceback
-        traceback.print_exc()
+    await run_index_document_task(
+        doc_name=doc_name,
+        provider=provider,
+        pdf_preset=pdf_preset,
+        pdf_dir=PDF_DIR,
+    )
 
 
 #: core 部件名 → 本端点响应体的历史文案（前端 manage.js 不看这个字段，

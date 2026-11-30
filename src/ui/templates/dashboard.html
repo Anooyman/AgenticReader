@@ -3,7 +3,7 @@
 {% block title %}AgenticReader - 主菜单{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="/static/css/dashboard.css">
+<link rel="stylesheet" href="{{ static_asset('css/dashboard.css') }}">
 {% endblock %}
 
 {% block content %}
@@ -135,7 +135,7 @@
     // 数据管理 API 请求。
     window.DATA_MANAGER_OPTIONS = { sessionsOnly: true };
 </script>
-<script src="/static/js/ui-feedback.js?v=1"></script>
-<script src="/static/js/manage.js?v=9"></script>
-<script src="/static/js/dashboard.js?v=2"></script>
+<script src="{{ static_asset('js/ui-feedback.js') }}"></script>
+<script src="{{ static_asset('js/manage.js') }}"></script>
+<script src="{{ static_asset('js/dashboard.js') }}"></script>
 {% endblock %}

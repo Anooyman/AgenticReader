@@ -178,11 +178,25 @@ def get_embedding_model_env_var(provider: str = "openai") -> str:
 
 # SYSTEM_PROMPT_CONFIG 现在从 prompts 模块导入
 # 所有提示词配置已移至 src/config/prompts/ 目录
-# 数据根目录 - 使用常量定义
-DATA_ROOT = PathConstants.DATA_ROOT
-PDF_IMAGE_PATH = f"{DATA_ROOT}/{PathConstants.PDF_IMAGE_DIR}"
-JSON_DATA_PATH = f"{DATA_ROOT}/{PathConstants.JSON_DATA_DIR}"
-PDF_PATH = f"{DATA_ROOT}/{PathConstants.PDF_DIR}"
+# 数据根目录 - 统一锚定到 get_data_root()（消除进程 cwd 差异，同时保留 DATA_ROOT 兼容导出）
+_INITIAL_DATA_ROOT = str(get_data_root())
+DATA_ROOT = _INITIAL_DATA_ROOT
+PDF_IMAGE_PATH = str(get_data_root() / PathConstants.PDF_IMAGE_DIR)
+JSON_DATA_PATH = str(get_data_root() / PathConstants.JSON_DATA_DIR)
+PDF_PATH = str(get_data_root() / PathConstants.PDF_DIR)
+
+
+def resolve_effective_data_root():
+    """统一解析当前有效的数据根目录 Path。
+
+    同时兼容单测只 monkeypatch `PathConstants.DATA_ROOT` 或只 monkeypatch
+    `settings.DATA_ROOT` 的任一写法。
+    """
+    from pathlib import Path as _Path
+    if str(DATA_ROOT) != _INITIAL_DATA_ROOT:
+        root = _Path(DATA_ROOT)
+        return root if root.is_absolute() else _Path(_PROJECT_ROOT) / root
+    return get_data_root()
 
 # —— 对话侧 provider 的唯一选择入口（REFACTOR_REPORT §8.4）——
 # 背景：/config 页把 provider 持久化进 data/config/app_config.json（见

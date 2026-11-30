@@ -232,6 +232,42 @@ async def delete_job(job_id: str) -> dict:
     return {"ok": True}
 
 
+def _summarize_brief_errors(errors: list) -> str:
+    """将逐卡重复的相同错误归并成可读摘要，避免 20+ 张卡刷出几千字重复红墙。
+
+    单一错误原样保留（向后兼容已有断言）；多张卡片报完全相同的错误原因时合并为
+    `<原因>（共 N 项：id1, id2, ...）`。
+    """
+    if not errors:
+        return "没有写入任何条目"
+    if len(errors) == 1:
+        return str(errors[0])
+
+    grouped: dict[str, list[str]] = {}
+    passthrough: list[str] = []
+    for raw in errors:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        if ": " in text and not text.startswith("已熔断跳过"):
+            item_id, reason = text.split(": ", 1)
+            if item_id and len(item_id) <= 80 and " " not in item_id:
+                grouped.setdefault(reason, []).append(item_id)
+                continue
+        passthrough.append(text)
+
+    parts: list[str] = []
+    for reason, ids in grouped.items():
+        if len(ids) == 1:
+            parts.append(f"{ids[0]}: {reason}")
+        else:
+            preview = "、".join(ids[:4])
+            suffix = f" 等 {len(ids)} 项" if len(ids) > 4 else f" 共 {len(ids)} 项"
+            parts.append(f"{reason}（{preview}{suffix}）")
+    parts.extend(passthrough)
+    return "；".join(parts) if parts else "; ".join(str(e) for e in errors)
+
+
 # ---- 各类任务的执行 ----
 
 async def _run_job(job: dict) -> dict:
@@ -319,12 +355,12 @@ async def _run_job(job: dict) -> dict:
             if outcome.get("skipped") and not outcome.get("errors"):
                 return {"ok": True, "detail": "已是最新，无新条目写入"}
             errors = outcome.get("errors") or ["没有写入任何条目"]
-            return {"error": f"加载简报 {target} 未完成: {'; '.join(errors)}"}
+            return {"error": f"加载简报 {target} 未完成: {_summarize_brief_errors(errors)}"}
         # 日期本身处理了，但个别 kind 抽取/入库失败——任务算成功完成，把
         # 警告留在 job.detail 里让 UI 显示，别把整体判成失败。
         if outcome.get("errors"):
             logger.warning("简报日期 %s 有警告: %s", target, outcome["errors"])
-            return {"ok": True, "detail": "; ".join(outcome["errors"])}
+            return {"ok": True, "detail": _summarize_brief_errors(outcome["errors"])}
         return {"ok": True}
 
     return {"error": f"未知任务类型: {kind}"}
@@ -416,9 +452,16 @@ async def recover_on_startup() -> None:
         requeue = []
         for job in data["jobs"]:
             if job["status"] == "running":
-                job["status"] = "interrupted"
-                job["finished_at"] = _now()
-                job["error"] = "服务重启，任务被中断"
+                # 轻量入库 / 补写记忆均为 chunk-hash 幂等：服务热重载或重启时自动回队续跑，
+                # 已落库的卡片毫秒级幂等跳过，不让一次重启把跑了一半的整日任务打成红字中断。
+                if job.get("kind") in ("load_brief_date", "sync_memory"):
+                    job["status"] = "queued"
+                    job["started_at"] = None
+                    requeue.append(job["job_id"])
+                else:
+                    job["status"] = "interrupted"
+                    job["finished_at"] = _now()
+                    job["error"] = "服务重启，任务被中断"
             elif job["status"] == "cancelling":
                 # 取消请求发出后、worker 还没来得及处理 CancelledError
                 # 就被重启打断——直接按取消收尾，不重新入队。

@@ -6,14 +6,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List
 
-from ...config import DATA_DIR
 from src.utils.json_io import write_json_atomic
 from src.config.settings import get_model_registry
+from ...services import app_config_service as _cfg_svc
 
 router = APIRouter()
 
-# 配置文件路径
-CONFIG_FILE = DATA_DIR / "config" / "app_config.json"
+# 配置文件路径（委托 app_config_service 单一来源，保留模块属性供单测替换）
+CONFIG_FILE = _cfg_svc.CONFIG_FILE
 
 # 模型注册表支持的 provider（与 settings._VALID_MODEL_PROVIDERS 对齐）
 _MODEL_PROVIDERS = ("azure", "openai", "ollama", "gemini")
@@ -33,41 +33,17 @@ class SystemConfig(BaseModel):
 
 
 def load_config() -> Dict[str, Any]:
-    """从文件加载配置"""
-    default_config = {
-        "provider": "openai",
-        "pdf_preset": "high",
-        "auto_save_outputs": True,
-        "enable_notifications": True,
-        "log_level": "INFO"
-    }
-
-    try:
-        if CONFIG_FILE.exists():
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                saved_config = json.load(f)
-                default_config.update(saved_config)
-                print(f"✅ 从文件加载配置: {CONFIG_FILE}")
-        else:
-            print("📄 配置文件不存在，使用默认配置")
-    except Exception as e:
-        print(f"❌ 加载配置文件失败: {e}")
-
-    return default_config
+    """从文件加载配置（委托 app_config_service）"""
+    return _cfg_svc.load_config(config_file=CONFIG_FILE)
 
 
 def save_config(config: Dict[str, Any]):
-    """保存配置到文件"""
-    try:
-        write_json_atomic(CONFIG_FILE, config)
-        print(f"✅ 配置已保存到文件: {CONFIG_FILE}")
-    except Exception as e:
-        print(f"❌ 保存配置文件失败: {e}")
-        raise
+    """保存配置到文件（委托 app_config_service）"""
+    _cfg_svc.save_config(config, config_file=CONFIG_FILE)
 
 
-# 全局配置状态
-_current_config = load_config()
+# 全局配置状态（与 app_config_service 共享同一字典引用）
+_current_config = _cfg_svc.get_cached_config()
 
 
 @router.get("")
@@ -84,10 +60,7 @@ async def update_provider(config: ProviderConfig) -> Dict[str, Any]:
         if config.pdf_preset:
             _current_config["pdf_preset"] = config.pdf_preset
 
-        # 保存到文件
         save_config(_current_config)
-
-        print(f"✅ 更新配置: provider={config.provider}, pdf_preset={config.pdf_preset}")
 
         return {
             "status": "success",
@@ -95,7 +68,6 @@ async def update_provider(config: ProviderConfig) -> Dict[str, Any]:
             "config": _current_config
         }
     except Exception as e:
-        print(f"❌ 更新配置失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -107,10 +79,7 @@ async def update_system_config(config: SystemConfig) -> Dict[str, Any]:
         _current_config["enable_notifications"] = config.enable_notifications
         _current_config["log_level"] = config.log_level
 
-        # 保存到文件
         save_config(_current_config)
-
-        print(f"✅ 更新系统配置: {config.dict()}")
 
         return {
             "status": "success",
@@ -118,7 +87,6 @@ async def update_system_config(config: SystemConfig) -> Dict[str, Any]:
             "config": _current_config
         }
     except Exception as e:
-        print(f"❌ 更新系统配置失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -127,18 +95,7 @@ async def reset_config() -> Dict[str, Any]:
     """重置配置为默认值"""
     try:
         global _current_config
-        _current_config = {
-            "provider": "openai",
-            "pdf_preset": "high",
-            "auto_save_outputs": True,
-            "enable_notifications": True,
-            "log_level": "INFO"
-        }
-
-        # 保存到文件
-        save_config(_current_config)
-
-        print("✅ 配置已重置为默认值")
+        _current_config = _cfg_svc.reset_cached_config(config_file=CONFIG_FILE)
 
         return {
             "status": "success",
@@ -146,22 +103,17 @@ async def reset_config() -> Dict[str, Any]:
             "config": _current_config
         }
     except Exception as e:
-        print(f"❌ 重置配置失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 def get_current_provider() -> str:
-    """获取当前配置的 LLM provider（供其他模块调用）。
-
-    单一事实源在 settings.resolve_provider()——它直接读 app_config.json 再
-    回退 env；本函数只是它的别名，避免再维护一份内存缓存导致漂移。"""
-    from src.config.settings import get_default_provider
-    return get_default_provider()
+    """获取当前配置的 LLM provider（委托 app_config_service）。"""
+    return _cfg_svc.get_current_provider()
 
 
 def get_current_pdf_preset() -> str:
-    """获取当前配置的 PDF preset（供其他模块调用）"""
-    return _current_config.get("pdf_preset", "high")
+    """获取当前配置的 PDF preset（委托 app_config_service）。"""
+    return _cfg_svc.get_current_pdf_preset()
 
 
 # ============================================================================

@@ -499,7 +499,14 @@ async def ingest(
             # 返回 dict 会被它们当成成功（common.py 直接置 memory_ingested=True）。
             raise RuntimeError(f"上游 memory ingest 失败（{source_type}/{namespace}）：{note}")
         logger.debug("gateway.ingest 走上游路：ns=%s src=%s", namespace, source_type)
-        return _map_upstream_ingest_report(payload, requested_source_id=source_id)
+        mapped = _map_upstream_ingest_report(payload, requested_source_id=source_id)
+        upstream_failed = mapped.get("chunks_failed") if isinstance(mapped, dict) else None
+        if upstream_failed:
+            raise RuntimeError(
+                f"上游 memory ingest 部分失败（{source_type}/{namespace}）："
+                f"{len(upstream_failed)} 个 chunk 未写入（成功 {mapped.get('chunks_added', 0)} 个）"
+                "——重试只会补失败的那些；此处返回成功会让水位线/任务账本把这次记成已入库")
+        return mapped
     report = await _ingest_source(
         path, source_type=source_type, namespace=namespace,
         provider=resolve_provider(provider),

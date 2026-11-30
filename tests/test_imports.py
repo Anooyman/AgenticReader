@@ -47,6 +47,9 @@ TOP_LEVEL_MODULES = [
     "src.utils.ssrf_guard",
     "src.pipeline",
     "src.ui.backend.app",
+    "src.ui.backend.api.v1.data",
+    "src.ui.backend.services.app_config_service",
+    "src.ui.backend.services.indexing_service",
 ]
 
 

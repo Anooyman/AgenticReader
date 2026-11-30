@@ -53,21 +53,19 @@ uvicorn src.ui.backend.app:app --reload --port 8000
 ```
 
 注意两点与旧文档不同的事实：
-- `LOGGING_LEVEL` 环境变量现在**没有被任何代码读取**（README 里仍提及，属过时说明）。应用日志级别来自各入口的 `logging.basicConfig(level=INFO)`——全仓 5 处（`src/core/llm/client.py:45`、`src/core/vector_db/vector_db_client.py:16`、`src/core/document_management/{indexer,manager}.py:41/45`、`main.py:32`），Python 语义下只有第一个生效者算数，其余静默无效；uvicorn 的访问日志级别则读 `data/config/app_config.json` 的 `log_level` 键（`src/ui/run_server.py:resolve_log_level`，/config 页写入的就是它，无效值退 info）。
-- 前端**没有** localStorage 双存储架构——localStorage 仅用于主题偏好（`src/ui/templates/base.html:12` 的 `AgenticReader_theme`），会话数据一律服务端落盘。
+- `LOGGING_LEVEL` 环境变量现在**没有被任何代码读取**（README 里仍提及，属过时说明）。应用日志只在进程入口配置（`main.py`、`src/ui/backend/app.py` lifespan 及各 CLI 的 `main()`，`src/core/*` 库模块不再在 import 期抢占 `logging.basicConfig`）；uvicorn 的访问日志级别则读 `data/config/app_config.json` 的 `log_level` 键（`src/ui/run_server.py:resolve_log_level`，/config 页写入的就是它，无效值退 info）。
+- 前端**没有** localStorage 双存储架构——localStorage 仅用于主题偏好（`src/ui/templates/base.html:12` 的 `AgenticReader_theme`），会话数据一律服务端落盘；全站模板静态资源统一通过 `pages.py` 注册的 `asset_url()` 自动附加文件 `mtime` 缓存戳。
 
 ### 测试
 ```bash
-# 全量（pytest.ini 已配置 testpaths=tests、pythonpath=.、asyncio_mode=auto）
+# 离线回归套件（默认跑 unit/ + memory/ + api/，跳过 integration/ 以防误打真实 LLM 或改写 data/）
 pytest
 
-# conftest.py 会在缺少 LLM/Embedding 凭据
-# （CHAT_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / EMBEDDING_API_KEY）时
-# 自动 skip 需要真实调用的脚本式测试文件，无需额外配置。
+# 需要跑 tests/integration/ 下的真实 LLM/Embedding 集成测试时显式开启：
+pytest --run-live
 
 # 纯 import 冒烟（不联网、不调 LLM）：
 .venv/bin/python tests/test_imports.py
-# 其余测试大多也是 print 式脚本，可直接 python tests/test_xxx.py 运行
 ```
 
 ## Module Hierarchy
@@ -126,23 +124,25 @@ src/
 │   ├── backend/
 │   │   ├── app.py            # FastAPI 应用 + lifespan（job_runner + chat_ingest 两车道）
 │   │   ├── config.py         # CORS_ORIGINS env、默认只放行 localhost 来源
-│   │   ├── api/pages.py      # 7 个页面路由；api/websocket.py /ws/chat
-│   │   ├── api/v1/           # documents chat pdf structure config
-│   │   │                     #   sessions data+data_storage+data_ops+data_common
+│   │   ├── api/pages.py      # 7 个页面路由 + asset_url 静态缓存戳；api/websocket.py /ws/chat
+│   │   ├── api/v1/           # documents chat pdf structure config sessions
+│   │   │                     #   data/(documents+storage+ops+common 子包)
 │   │   │                     #   briefs jobs memory speech（llmmemory 已随 /memory 页退役）
 │   │   └── services/         # session_manager chat_service chat_ingest job_runner
 │   │                         #   memory_browse task_service briefs_data
+│   │                         #   app_config_service indexing_service
 │   ├── templates/            # base dashboard chat config manage structure_editor briefs
-│   └── static/               # css/（base/components/variables/api/chat/chat-enhanced/
+│   └── static/               # css/（base/components/variables/chat/chat-enhanced/
 │                             #   config/dashboard/manage/briefs 等）+ js/
 │                             #   （api=fetch 唯一出口 / ui-feedback=共享 toast /
 │                             #   pdf-viewer=pdf.js 原语 / utils / ui-components /
-│                             #   chat-enhancer/chat/manage/config/structure_editor/
-│                             #   briefs/dashboard/base-badge）
-└── utils/                    # path_guard(safe_path 防目录穿越)、helpers、validators、
-                              #   async_utils、json_io(write_json_atomic 唯一实现)、
-                              #   file_operations（其中 read_file_with_encoding_detection
-                              #   目前全仓零调用点，chardet 降级路因此静默——见 Testing Notes）
+│                             #   chat+chat/{pdf-panel,voice-io,scope-and-tools} /
+│                             #   manage+manage/{memory-tab,pending-pdfs} /
+│                             #   briefs+briefs/jobs-drawer / config/structure_editor/
+│                             #   dashboard/base-badge/i18n/locales/*）
+└── utils/                    # path_guard(safe_path 防目录穿越)、ssrf_guard、helpers、
+                              #   validators(sanitize_filename)、error_handler、exceptions、
+                              #   async_utils、json_io(write_json_atomic 唯一实现)
 ```
 
 各 agent 包遵循同一套结构：`agent.py / nodes.py / tools.py / utils.py / state.py / prompts.py`，agent 类继承 `AgentBase`，nodes 等模块通过构造参数持有 agent 实例（依赖注入）。
@@ -263,7 +263,7 @@ BRIEFS_DIR 下 HTML（env BRIEFS_DIR，默认 ~/Desktop/AATF-Intelligence-Briefs
 存储层仍由本层（`src/memory/`）维护，外部 LLM-Memory 只是被寻址的上游；**新增的唯一决策点是 gateway 的 auto 路由**——`search()` / `ingest()` 内部选路（上游可用→转 `upstream.py`，否则本地旧路 + warning），四个调用方（chat_ingest / `process_pdf_queue` / `process_web_queue` / `sync_memory_ingest`）**签名零改动**。
 
 - **写路也在 `upstream.py`**：`upstream_ingest(path, source_type, namespace, source_id)` → `to_thread(client.ingest, ...)`。该层"全段只读"的旧纪律**有意反转**——写也走它，统一 to_thread + 失败折叠（这层返回 `{available:false, error, note}` 形状，不 raise、不上浮）。
-- **读写唯一的语义差别：写不回落**。`_route_is_upstream()` 只回答"上游这条路开不开"，回落与否由调用侧自己定：`search()` 上游不可用/这次没成可以回落本地，`ingest()` **绝不**——上游可用但写失败时 gateway 把折叠结果 `raise RuntimeError` 出去（返回 dict 会被三个调用方当成功，`common.py` 直接置 `memory_ingested=True`），让 chat_ingest 的水位线与 job_runner 的任务账本照常记一笔失败，不"顺手写一份本地"（那是双写：同一份内容两处落库、水位线还照推，补灌时说不清该怪谁）。要整体退回本地只有重试或 unset `LLM_MEMORY_REPO`／`MEMORY_STORE_MODE=local`；反方向还有一档 `MEMORY_STORE_MODE=upstream`，把「这次先写本地」这条退路明着关掉——选不到上游就 raise 而不回落，它是给「记忆只有一个家」这句话上锁用的，别和 `local` 同时想要。**本地路的部分失败同样不许装成功**（2026-11-25 补）：`ingest.ingest_source` 把逐 chunk 的 condense/embed 异常记进 `chunks_failed` 后照常返回，而三个调用方都按"没抛即成功"记账——所以 `gateway.ingest` 的本地分支在 `chunks_failed` 非空时同样 `raise RuntimeError`，水位线/账本照记一笔失败；已落盘 chunk 有内容 hash 幂等兜着，重试只补失败的那些（`tests/test_local_ingest_fails_loudly.py` 钉着）。
+- **读写唯一的语义差别：写不回落**。`_route_is_upstream()` 只回答"上游这条路开不开"，回落与否由调用侧自己定：`search()` 上游不可用/这次没成可以回落本地，`ingest()` **绝不**——上游可用但写失败时 gateway 把折叠结果 `raise RuntimeError` 出去（返回 dict 会被三个调用方当成功，`common.py` 直接置 `memory_ingested=True`），让 chat_ingest 的水位线与 job_runner 的任务账本照常记一笔失败，不"顺手写一份本地"（那是双写：同一份内容两处落库、水位线还照推，补灌时说不清该怪谁）。要整体退回本地只有重试或 unset `LLM_MEMORY_REPO`／`MEMORY_STORE_MODE=local`；反方向还有一档 `MEMORY_STORE_MODE=upstream`，把「这次先写本地」这条退路明着关掉——选不到上游就 raise 而不回落，它是给「记忆只有一个家」这句话上锁用的，别和 `local` 同时想要。**本地路的部分失败同样不许装成功**（2026-11-25 补）：`ingest.ingest_source` 把逐 chunk 的 condense/embed 异常记进 `chunks_failed` 后照常返回，而三个调用方都按"没抛即成功"记账——所以 `gateway.ingest` 的本地分支在 `chunks_failed` 非空时同样 `raise RuntimeError`，水位线/账本照记一笔失败；已落盘 chunk 有内容 hash 幂等兜着，重试只补失败的那些（`tests/memory/test_local_ingest_fails_loudly.py` 钉着）。
 - **通道现状**：看这把开关的是 `gateway.search()` / `gateway.ingest()` **加上** `gateway.delete_*` 与 `gateway.browse_*` 两组（唯一例外是计数层专用的 `browse_all_rows_local`，它刻意不碰路由），`load_brief_date` 的驱动分派仍不碰它；mode 取值单一来源在 `src/memory/config.py` 的 `get_memory_store_mode()`（非法取值按白名单 warning→`auto`，消费方只有 gateway 一处）。三条写通道都已接 auto 路由：管线 `ai-research`、chat_ingest `webapp-chat`、`/briefs` 轻量入库 `AATF`。轻量入库递的是"卡片 JSON + 上游 `ingest(source_type=brief)`"，**source_id 沿用 item_id，id 空间没有换轨**——原先预告的 `aatf-<date>-<kind>` 因上游补了 `source_id` 透传而省掉，"先做双读兼容再切"那句一并作废（代价是轻量入库不再是零 LLM，见已知代价）。
 - **PDF 对话侧不住这层，也不是"另一个记忆库"**：文档索引/对话的持久化是 `data/vector_db/{doc}_data_index/` 的 per-doc FAISS 加 `data/sessions/{id}.json` 会话落盘，本次收敛的改动没有碰它——但**别把这条当成「冻结区」来做备份或迁移假设**：这台机器上它实测是
 10 个 per-doc FAISS 索引、约 11 MB，而 AR 自己的测试套件就会往里写（`test_vector_db_content.py`
@@ -272,7 +272,7 @@ BRIEFS_DIR 下 HTML（env BRIEFS_DIR，默认 ~/Desktop/AATF-Intelligence-Briefs
 第三库是找不到的，也别在文档里另起一段去编一个。
 - **读路映射层**：上游 33 列的行在 gateway 摊平成子 agent 现在吃的 14 列形状（本地形状 = 12 text + vector + importance；`occurred_at/source_id/abstract/detail/keywords/raw_source/memory_type/source_type` 全留，多出的 tier/abstracts_chain/session_id 之类列**整列丢掉**——"不多给任何一个键"是这层的验收线，"顺手多给一列"算越界）。`chunk_hash` 的口径要说准：**上游 schema 里有这列**（summary 行取 `""`），只是它自己的 `shape_result_row` 裁过输出、不把这列交给结果行——所以映射层是**保真优先**：`row` 里带了 `chunk_hash` 就直接用真值，交不出来时才动用"keywords 空 + detail 偏长（≥2000 字）→ 像是整篇摘要行"的启发式，猜不准填 `"unknown"`；启发式是**模拟不是保真**，别把它当上游语义。summary 判据在本地是 `chunk_hash==""`，这层只是把同一判据换个来源喂进去，猜错只影响 `is_summary_row` 的展示位、不影响检索命中。`occurred_at` 为空时回退 `created_at`（与 `src/memory/search.py:168` 与本地 `vector_store.shape_result_row` 那条 fallback 同构），`/briefs` 的按日聚合照旧可用。
 - **幂等归上游**：走上游时 AR 侧不再自己算 chunk-hash，去重交给上游 ingest 的 hash-dedup（同一文件再递一次应返回 0 新增，这条要由测试钉死；豁免旧禁令 #3 的对价就是这个新契约）。**"是否已入库"的判据跟着变了**：上游路上看的是 report 里的 `chunks_added == 0`（等价于"东西早就在了"，不是失败也不是空跑），而不是 chunk-hash；`/briefs` 的 memory-status 之类"这一天进没进来"的口径要用这个数，别拿旧 chunk-hash 那套去推。回落本地旧路时，原来的内容 hash 幂等依旧成立——上面"三条写入通道"里写的 chunk-hash 说法对 local 路仍然正确。
-- **delete_* 与 browse_* 都在这条路由上**：三种 DELETE（item / namespace / source）走 `gateway.delete_*` → 上游 `delete`/`delete_where`，带两个边界守卫——**跨 namespace 的 id 直接拒**（一个 id 不该能删掉别处的行）、**unscoped 删除一律拒**（既不给 id 也不给 namespace 就被拒，措辞对齐 `memory_browse` 的期待），删除面同样**不回落**；`DELETE /sessions/{id}` 的记忆回收段跟着走上游。**形状有个反直觉的地方：`gateway.delete_*` 三个函数保持 sync**，不是像 `search()`/`ingest()` 那样 async + `to_thread`——上游调用由线程池硬封顶，不让事件循环被拖住的保证交给调用层，别顺手"为了一致性"把它们 async 化。语义要点：删的是**上游存储层**的行，`data/memory_db` 的对应行**不受影响**——两个库现在是两套存储，别按"同一个库里删掉了"理解，也别指望删完还能从本地捞回来。`browse_*` 行级浏览在 2026-11-24 也接了同一条 auto 路由：`gateway.browse_all_rows` / `browse_rows_for_source` 上游可用就翻上游的真行（**`limit` 必须传 None**，否则计数会在上游默认封顶处静默少算，`/briefs` 的日期格会因此撒谎），翻不动才回落本地且必留 warning。**这条读路政策在 `MEMORY_STORE_MODE=upstream` 硬档下同样成立**——硬档锁的是"路由选择 + 写不回落"，不是"读永远不许看旧账"：上游可达而这一次 browse 调用作废时，仍按读路回落本地 + warning（与 `search()` 同构，`tests/test_memory_store_mode_upstream.py::test_hard_mode_read_failure_falls_back_loudly_and_never_writes` 钉着，别在后续 review 里把它误当"硬档失守"修掉）。计数层照旧把上游 `namespaces()` 的行数并进来，那是纯只读的并列——但 **overview 的本地行计数必须走 `gateway.browse_all_rows_local`**（显式本地原语，不碰路由）：路由版数出的"本地 total"实为上游客户，再并一层上游计数就是同一份数报两遍（2026-11-25 修，`tests/test_overview_keeps_two_accounts.py` 钉着）。
+- **delete_* 与 browse_* 都在这条路由上**：三种 DELETE（item / namespace / source）走 `gateway.delete_*` → 上游 `delete`/`delete_where`，带两个边界守卫——**跨 namespace 的 id 直接拒**（一个 id 不该能删掉别处的行）、**unscoped 删除一律拒**（既不给 id 也不给 namespace 就被拒，措辞对齐 `memory_browse` 的期待），删除面同样**不回落**；`DELETE /sessions/{id}` 的记忆回收段跟着走上游。**形状有个反直觉的地方：`gateway.delete_*` 三个函数保持 sync**，不是像 `search()`/`ingest()` 那样 async + `to_thread`——上游调用由线程池硬封顶，不让事件循环被拖住的保证交给调用层，别顺手"为了一致性"把它们 async 化。语义要点：删的是**上游存储层**的行，`data/memory_db` 的对应行**不受影响**——两个库现在是两套存储，别按"同一个库里删掉了"理解，也别指望删完还能从本地捞回来。`browse_*` 行级浏览在 2026-11-24 也接了同一条 auto 路由：`gateway.browse_all_rows` / `browse_rows_for_source` 上游可用就翻上游的真行（**`limit` 必须传 None**，否则计数会在上游默认封顶处静默少算，`/briefs` 的日期格会因此撒谎），翻不动才回落本地且必留 warning。**这条读路政策在 `MEMORY_STORE_MODE=upstream` 硬档下同样成立**——硬档锁的是"路由选择 + 写不回落"，不是"读永远不许看旧账"：上游可达而这一次 browse 调用作废时，仍按读路回落本地 + warning（与 `search()` 同构，`tests/memory/test_memory_store_mode_upstream.py::test_hard_mode_read_failure_falls_back_loudly_and_never_writes` 钉着，别在后续 review 里把它误当"硬档失守"修掉）。计数层照旧把上游 `namespaces()` 的行数并进来，那是纯只读的并列——但 **overview 的本地行计数必须走 `gateway.browse_all_rows_local`**（显式本地原语，不碰路由）：路由版数出的"本地 total"实为上游客户，再并一层上游计数就是同一份数报两遍（2026-11-25 修，`tests/api/test_overview_keeps_two_accounts.py` 钉着）。
 - **存量不迁移，Phase 3 是"重灌"而不是"搬家"**：`data/sessions/`、`data/pipeline/summaries/{pdf,web}/`、`BRIEFS_DIR` 本身就是可重建的事实源；`data/memory_db` 在收敛生效后转**只读兜底**，回退＝把路径改回来，无数据损失。落地它的单文件 CLI 是 `src/memory/converge.py`：
   - **缺省＝`--dry-run`，一个字节都不写，连 `MemoryClient` 都不构造**——构造它本身**什么都不留**（实测：指到一个不存在的路径，`MemoryClient(...)` 之后目录还不存在）——真正的副作用在**第一个读面调用**上：`status()` / `namespaces()` / `all_rows()` 都会 `lancedb.connect()` 到那个路径，于是 `~/.llm-memory/` 里多出 `ingest_state` 之类的空脚手架、mtime 跟着动（表不会被建出来，建表只有 `ensure_ready()` 有资格干这件事；上游的测试 `test_read_faces_open_the_directory_but_never_build_a_table` 把这条钉着）。这仍然与"零写入"的承诺对不上，所以 dry-run 的门不是"不构造"就够了：**一次调用都不做**。所以 dry-run 的门只查配置面（env 与 `<repo>/src` 存在性），打印的是"配置面就绪，未连接上游确认"——**通不等于已连上**，可达性留给 `--apply` 那道门。
   - **`--apply` 逐条递**：形状是 `＋N 新增 / M 已存在` 每条一行，末尾汇总"调用次数 → 新增 / 幂等命中 / 失败"；单条失败记一笔继续跑（一个坏文件不该让整批停摆），有失败退 1、全绿退 0、中断退 130、`--dry-run` 与 `--apply` 同时给退 2。
@@ -280,10 +280,10 @@ BRIEFS_DIR 下 HTML（env BRIEFS_DIR，默认 ~/Desktop/AATF-Intelligence-Briefs
   - **节流旗标**：`--only {summaries,sessions,briefs}`、`--since/--until`（**闭区间**日期，形状写错直接报错、不当"没有这天"静默略过）、`--limit N`（每个源分别截断）。成本是实打实的：`BRIEFS_DIR` 按 69 天存量算就是几千次 agentic 抽取，先 dry-run 看规模再分片推。
   - **幂等靠上游 hash-dedup**，没有断点账本也不需要——Ctrl-C 落在源边界，再跑一次自动续上。
   - **`--retire-old-db` 是占位**：只打印"未执行"。旧库退役（把 `data/memory_db` 改名）是 `--apply` 之后**单独**的一步，做不做、怎么做由用户拍板，CLI 不代做。
-- **已知代价（文档级事实，不是 bug）**：① 记忆侧 LLM/嵌入配置归**上游 config** 管，AR 的 `/config` 页与 `resolve_provider` 链都管不到记忆侧——选路只决定"写哪读哪"，provider 解析链不改这一点；上游嵌入端点当前是局域网地址，机器不在该网段则**路由层面就判不可用**、整条记忆读写落本地旧库（写侧这类"没开起来"是落本地的，"开起来了但写失败"才 raise，见上）。② AR 递「已摘要文件」，上游 ingest 会再抽一遍，同一份内容过两轮 LLM——这不是推测，也不是已经能省掉：实测一份六维 `qa`+`qa_brief` 齐全的真摘要走 `ingest(source_type=ai_research)` 用掉 94.3 秒、7 个 chunk 全新增、0 失败。`qa`/`qa_brief` 确实传下去了，但它们进的是**正文**（每维度一个 `role=qa` unit、速览一个 `role=brief` unit，见上游 `ingest_mid/adapters/ai_research.py:109-124`），上游照旧对每个 chunk 跑一轮抽取。要真省掉这一轮需要上游的 prepared 通道（LLM-Memory `MEMORY-OWNERSHIP-AGENTICREADER.md` §8），那条路**还没做**，别按「已有开关」估算成本。③ 上游全同步、写路也全程 `to_thread`，**本地路的 LanceDB/嵌入调用同纪律**（2026-11-25 补齐：`ingest_source` 的 vs.* 与 `agentic_search` 的 dispatch 都走 `to_thread`，事件循环不再直接替本地库挡 IO）；写超时**没有** cancel 通道，只有等待侧硬 cap；`gateway.delete_*` 这组是例外——它们**保持 sync**，上游调用由线程池硬封顶，事件循环不被拖住的保证交给调用层。④ **"轻量入库(全天)"的零 LLM 旧承诺作废**——上游跑 agentic 抽取，一张卡片一轮，卡片多的那天明显变慢；"这天/这卡进没进"的判据也从 chunk-hash 换成上游报的 `chunks_added == 0`。**卡片间并发**（2026-11-25）：`load_brief_date_upstream` 不再逐张串行，同时飞 N 张卡，`MEMORY_BRIEF_CONCURRENCY` 默认 3、钳位 1–8（=1 即旧串行，无代码回退）；逐卡语义（一次 ingest、per-item chunks_added、幂等归上游 dedup、单卡失败继续）一字未动，见 `tests/test_brief_load_concurrency.py`。**"新闻类卡片合并抽取"不是 AR 侧开关**：一次 ingest = 一个 source_id，把多卡并成一单会把 per-item 溯源/按 source 删除/item 级幂等都并掉——那是上游 prepared 批通道（§8，还没做）的形状，别在这里改调用方式"顺手做"。
+- **已知代价（文档级事实，不是 bug）**：① 记忆侧 LLM/嵌入配置归**上游 config** 管，AR 的 `/config` 页与 `resolve_provider` 链都管不到记忆侧——选路只决定"写哪读哪"，provider 解析链不改这一点；上游嵌入端点当前是局域网地址，机器不在该网段则**路由层面就判不可用**、整条记忆读写落本地旧库（写侧这类"没开起来"是落本地的，"开起来了但写失败"才 raise，见上）。② AR 递「已摘要文件」，上游 ingest 会再抽一遍，同一份内容过两轮 LLM——这不是推测，也不是已经能省掉：实测一份六维 `qa`+`qa_brief` 齐全的真摘要走 `ingest(source_type=ai_research)` 用掉 94.3 秒、7 个 chunk 全新增、0 失败。`qa`/`qa_brief` 确实传下去了，但它们进的是**正文**（每维度一个 `role=qa` unit、速览一个 `role=brief` unit，见上游 `ingest_mid/adapters/ai_research.py:109-124`），上游照旧对每个 chunk 跑一轮抽取。要真省掉这一轮需要上游的 prepared 通道（LLM-Memory `MEMORY-OWNERSHIP-AGENTICREADER.md` §8），那条路**还没做**，别按「已有开关」估算成本。③ 上游全同步、写路也全程 `to_thread`，**本地路的 LanceDB/嵌入调用同纪律**（2026-11-25 补齐：`ingest_source` 的 vs.* 与 `agentic_search` 的 dispatch 都走 `to_thread`，事件循环不再直接替本地库挡 IO）；写超时**没有** cancel 通道，只有等待侧硬 cap；`gateway.delete_*` 这组是例外——它们**保持 sync**，上游调用由线程池硬封顶，事件循环不被拖住的保证交给调用层。④ **"轻量入库(全天)"的零 LLM 旧承诺作废**——上游跑 agentic 抽取，一张卡片一轮，卡片多的那天明显变慢；"这天/这卡进没进"的判据也从 chunk-hash 换成上游报的 `chunks_added == 0`。**卡片间并发**（2026-11-25）：`load_brief_date_upstream` 不再逐张串行，同时飞 N 张卡，`MEMORY_BRIEF_CONCURRENCY` 默认 3、钳位 1–8（=1 即旧串行，无代码回退）；逐卡语义（一次 ingest、per-item chunks_added、幂等归上游 dedup、单卡失败继续）一字未动，见 `tests/memory/test_brief_load_concurrency.py`。**"新闻类卡片合并抽取"不是 AR 侧开关**：一次 ingest = 一个 source_id，把多卡并成一单会把 per-item 溯源/按 source 删除/item 级幂等都并掉——那是上游 prepared 批通道（§8，还没做）的形状，别在这里改调用方式"顺手做"。
 - **上游补丁的状态（已更新，别再用旧口径）**：delete facade、`source_type=brief` 枚举、`ingest` 的 `source_id` 透传这三件**已经在上游 main 里**——是用户侧自己提交的（`888f966` 把三件全部纳入，`f181999` 补 docs，已推 github/main，HEAD `f181999`；AR 侧探针对新 HEAD 也 15/15 过），**不是本仓做的合入**，本仓一条都没往上游推。`tools/upstream-patches/` 的副本**已删**（上游既有，仓内副本没有继续存在的理由；需要时 git 历史里回捞）。当时的走法是在 `/tmp` 干净克隆里叠 01 → 02 → 03 先验一遍（各自 `git apply --check` 干净、叠满后上游全量套件 2114 passed / 4 skipped 绿，pyflakes 门与"不广告破坏性工具"的 MCP 纪律都没碰坏），验完才由用户落进 main。**此前那句"三片还停在主干之外、要不要打上由用户自己定"的旧口径已作废**——文档现在既不该写成"等打补丁"，也不该暗示这三片还是待办；写代码时按"这三件上游已具备"来推理。
 - **验收锚点**：`LLM_MEMORY_REPO` 未设 → 全量测试与行为逐字节同今天；设了 → `namespaces()` 里 ai-research / webapp-chat 行数在涨、`search_memory` 命中上游行、旧库只读兜底可关；重复 ingest 同一会话文件不产生重复行。
-- **与历史裁决的冲突注记**：本小节依据的收敛裁决**取代** HANDOFF §0 三禁令里的 #1 与 #3——#1 作废（走 re-ingest + 旧库退役，不是把整库塞进上游），#3 豁免（写路径接上游 ingest 正是收敛本身）；#2 不是被推翻而是改写为"一切经 SDK 面，AR 进程不读不写 `~/.llm-memory`"。历史冲突文本不做抹除，每条裁决的原文、理由与改判条件都记在 [PLAN-MEMORY-CONVERGENCE.md](PLAN-MEMORY-CONVERGENCE.md) 的"裁决记录"段（改判需用户点名）。另：上游写面与只读检索面的 namespace 是两套——SDK 面传三个显式名字，decision 面（why/pack/remember）走上游路径派生 ns，这个分家是已知且接受的格局，别去"统一"。
+- **与历史裁决的冲突注记**：本小节依据的收敛裁决**取代** HANDOFF §0 三禁令里的 #1 与 #3——#1 作废（走 re-ingest + 旧库退役，不是把整库塞进上游），#3 豁免（写路径接上游 ingest 正是收敛本身）；#2 不是被推翻而是改写为"一切经 SDK 面，AR 进程不读不写 `~/.llm-memory`"。历史冲突文本不做抹除，每条裁决的原文、理由与改判条件都记在 [docs/PLAN-MEMORY-CONVERGENCE.md](docs/PLAN-MEMORY-CONVERGENCE.md) 的"裁决记录"段（改判需用户点名）。另：上游写面与只读检索面的 namespace 是两套——SDK 面传三个显式名字，decision 面（why/pack/remember）走上游路径派生 ns，这个分家是已知且接受的格局，别去"统一"。
 
 ## MCP Services
 
@@ -381,7 +381,7 @@ briefs:    GET /dates /cards /memory-status  | POST /load /sync-memory /light-lo
            #     registry 里裂出条目，所以前端只展示真名。
            #   * pdf_preset 取 /config 当前值（config.get_current_pdf_preset），
            #     provider 走 resolve_provider 链——此前写死 preset 的问题已修。
-jobs:      GET "" | POST /{job_id}/retry /cancel        # 任务账本见 job_runner + webapp_jobs.json
+jobs:      GET "" | POST /{job_id}/retry /cancel | DELETE /{job_id}  # 任务账本见 job_runner + webapp_jobs.json
 memory:    GET /overview /namespace/{ns} / POST /search
            DELETE /item/{id} /namespace/{ns}/source/{source_id} /namespace/{ns}
            # 收敛注记：三种 DELETE 走 gateway.delete_* → 上游 delete/delete_where
@@ -432,17 +432,8 @@ speech:    POST /transcribe /synthesize
 
 ## Testing Notes
 
-- `pytest.ini` + `tests/conftest.py`：缺 LLM 凭据时相关脚本式测试自动 skip；纯逻辑用例可直接跑。
+- 测试分层为 `tests/unit/`（核心与 PDF 语料库）、`tests/memory/`（对话与简报记忆子系统）、`tests/api/`（UI 路由契约）与 `tests/integration/`（真实 LLM/Embedding 集成测试）。
+- `pytest` 默认自动跳过 `tests/integration/`，保证本地带 `.env` 时跑单测也不会触发真实网络调用或改写 `data/vector_db/`；需要跑集成测试时显式执行 `pytest --run-live`。
 - `tests/test_imports.py` 是零依赖冒烟基线，重构后先跑它。
-- 涉及索引/问答的脚本测试（test_indexing_agent.py 等）会真实调 LLM，需凭据。
-- **数据根有两个入口且不同源，写测试要两处都钉**：`constants.get_data_root()` 动态读
-  `PathConstants.DATA_ROOT`，而 `DocumentRegistry()` 不传 path 时默认路径来自
-  `src.config.settings.DATA_ROOT`——那是 import 期就固化的快照。只 patch
-  `PathConstants` 的话 delete/registry 类用例会照旧读写仓库真实的 `data/`，删除路径
-  与注册表路径也会各指一处。范式抄 `tests/test_delete_service.py` 的 `data_root`
-  fixture（两个都 monkeypatch），并由 `test_data_root_knobs_agree` 守着这个不变式；
-  新测试直接沿用该 fixture，别只 patch 一边。
-- `src/utils/file_operations.py:read_file_with_encoding_detection` 全仓零调用点，
-  所以 chardet 缺失时那条 ImportError→UTF-8 降级路今天完全静默、也没有任何测试覆盖它。
-  requirements 里已注明该依赖"故意不装"，要启用就显式 `pip install chardet`。
+- **数据根解析入口**：`constants.get_data_root()` 与 `settings.resolve_effective_data_root()` 已统一锚定；推荐沿用 `tests/unit/test_delete_service.py` 的 `data_root` fixture 隔离测试数据目录。
 ```

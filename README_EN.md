@@ -78,7 +78,7 @@ silent fallback at a time, so if “upstream only” is meant seriously it has t
 place rather than be obeyed at every call site. `local` stays a valid escape hatch: this is
 not about forbidding a plan B, it is about not pretending one exists when it does not.
 
-The three changes the upstream needed (a delete facade, the `source_type=brief` enum, `source_id` pass-through in `ingest`) **are now all in upstream main**: the user committed them themselves (`888f966` landed all three, `f181999` added the docs, pushed to github/main, HEAD `f181999`; the AR-side probe against that new HEAD also passes 15/15). **This is the user's own commit action, not this repository's** — this repo merged nothing upstream. The three files under `tools/upstream-patches/` stay as a **historical reference**: the path taken back then was "stack 01 → 02 → 03 in a clean `/tmp` clone and verify first" (each passed `git apply --check` cleanly, and after stacking all three the full upstream suite was green at 2114 passed / 4 skipped, with the pyflakes gate and the "no destructive tools advertised" MCP rule intact), and only after that verification did the user land them in main — so there is no "still need to apply the patches" task left, and don't treat those three files as a to-do list. The older phrasing — that the three files were still sitting outside the trunk and it was the user's call whether their worktree carried them — is retired. What to run, what was verified and what was not: [tools/upstream-patches/README.md](tools/upstream-patches/README.md); the phase breakdown and rulings live in [PLAN-MEMORY-CONVERGENCE.md](PLAN-MEMORY-CONVERGENCE.md).
+The three changes the upstream needed (a delete facade, the `source_type=brief` enum, `source_id` pass-through in `ingest`) **are now all in upstream main**: the user committed them themselves (`888f966` landed all three, `f181999` added the docs, pushed to github/main, HEAD `f181999`; the AR-side probe against that new HEAD also passes 15/15). **This is the user's own commit action, not this repository's** — this repo merged nothing upstream. The three files under `tools/upstream-patches/` stay as a **historical reference**: the path taken back then was "stack 01 → 02 → 03 in a clean `/tmp` clone and verify first" (each passed `git apply --check` cleanly, and after stacking all three the full upstream suite was green at 2114 passed / 4 skipped, with the pyflakes gate and the "no destructive tools advertised" MCP rule intact), and only after that verification did the user land them in main — so there is no "still need to apply the patches" task left, and don't treat those three files as a to-do list. The older phrasing — that the three files were still sitting outside the trunk and it was the user's call whether their worktree carried them — is retired (`tools/upstream-patches/` copies have been removed now that upstream owns them). The phase breakdown and rulings live in [docs/PLAN-MEMORY-CONVERGENCE.md](docs/PLAN-MEMORY-CONVERGENCE.md).
 
 ### ♻️ Re-ingesting the backlog (Phase 3 · `python -m src.memory.converge`)
 
@@ -196,8 +196,9 @@ Main menu: enter a document number for single-document chat; `c` for cross-docum
 ### Run Tests
 
 ```bash
-pytest                         # full run: script-style tests needing real LLM calls are auto-skipped
-                               # when credentials are missing — runs fine credential-free
+pytest                         # offline regression suite (unit/ + memory/ + api/; skips integration/ by default
+                               # so local .env credentials never trigger live LLM calls or mutate data/)
+pytest --run-live              # explicitly run live LLM/Embedding integration tests under tests/integration/
 python tests/test_imports.py   # zero-dependency import smoke test, no network, no LLM calls
 ```
 
@@ -283,8 +284,8 @@ python tests/test_imports.py   # zero-dependency import smoke test, no network, 
 > not a regression, so don't go looking for it.
 
 **Two common misconceptions**
-- **There is no `LOGGING_LEVEL` env var**: no code reads it; the app log level is hardcoded in `logging.basicConfig(level=logging.INFO)` in `src/core/llm/client.py` (five such calls exist across the repo and only the first one imported takes effect). uvicorn's own access-log level does come from the `log_level` key of `data/config/app_config.json` (`src/ui/run_server.py:resolve_log_level`; that is exactly what the `/config` page writes), with any invalid value falling back to `info`.
-- **There is no client-side session storage**: sessions live server-side only; localStorage stores only UI preferences (`AgenticReader_theme` for theme and `AgenticReader_lang` for language).
+- **There is no `LOGGING_LEVEL` env var**: no code reads it; application logging is configured only at process entry points (`main.py`, `src/ui/backend/app.py` lifespan, and standalone CLI `main()`s — library modules under `src/core/*` do not call `logging.basicConfig` on import). uvicorn's own access-log level comes from the `log_level` key of `data/config/app_config.json` (`src/ui/run_server.py:resolve_log_level`; that is what the `/config` page writes), with any invalid value falling back to `info`.
+- **There is no client-side session storage**: sessions live server-side only; localStorage stores only UI preferences (`AgenticReader_theme` for theme and `AgenticReader_lang` for language); static assets automatically carry file-`mtime` cache-busting query stamps via `asset_url()` in `pages.py`.
 
 ---
 
@@ -322,15 +323,21 @@ AgenticReader/
 ├── src/ui/
 │   ├── run_server.py           # launch entry (HOST/PORT, loopback-safe default)
 │   ├── backend/                # app.py (lifespan starts the job_runner + chat_ingest lanes), config.py
-│   │   ├── api/                # pages (page routes; /memory 302s to /briefs), websocket (/ws/chat), v1/ (documents chat pdf
-│   │   │                       #   structure config sessions data·data_storage·data_ops·data_common
-│   │   │                       #   briefs jobs memory speech)
+│   │   ├── api/                # pages (page routes + asset_url cache-busting; /memory 302s to /briefs),
+│   │   │                       #   websocket (/ws/chat), v1/ (documents chat pdf structure config
+│   │   │                       #   sessions data/{documents,storage,ops,common} briefs jobs memory speech)
 │   │   └── services/           # chat_service (routes to Orchestrator), session_manager, chat_ingest,
-│   │                           #   job_runner, memory_browse, task_service, briefs_data
+│   │                           #   job_runner, memory_browse, task_service, briefs_data,
+│   │                           #   app_config_service, indexing_service
 │   ├── templates/              # base dashboard chat config manage structure_editor briefs
-│   └── static/                 # css/ (chat manage dashboard briefs …) js/ (api chat i18n locales
-│                               #   chat-enhancer manage config dashboard briefs …)
-├── src/utils/                  # json_io (the single write_json_atomic implementation), path_guard (safe_path) etc.
+│   └── static/                 # css/ (chat manage dashboard briefs …) js/ (api i18n locales
+│                               #   chat+chat/{pdf-panel,voice-io,scope-and-tools}
+│                               #   manage+manage/{memory-tab,pending-pdfs}
+│                               #   briefs+briefs/jobs-drawer config dashboard …)
+├── src/utils/                  # json_io (the single write_json_atomic implementation), path_guard, ssrf_guard, helpers etc.
+├── tests/                      # unit/ (core & PDF corpus), memory/ (chat & brief memory), api/ (UI routes & assets),
+│                               #   integration/ (live LLM integration tests, opt-in via --run-live)
+├── docs/                       # archived architecture blueprints & rulings (PLAN-MEMORY-CONVERGENCE.md)
 └── data/                       # runtime data (see below)
 ```
 
@@ -377,7 +384,7 @@ briefs     GET  /dates /cards /memory-status   POST /load /sync-memory /light-lo
                 # GET /memory-status accepts include_meta=1, returning storage_mode, upstream row counts, HTML-date coverage and queue stats
                 # When the AATF rows cannot be read the endpoint does not report “0 rows = nothing loaded”: it still answers 200 with dates, plus degraded:true and read_errors, both of which disappear on the next successful read
                POST /fetch-pdf                 # pull a paper PDF into data/pdf + background indexing
-jobs       GET  ""                         POST /{job_id}/retry /cancel
+jobs       GET  ""                         POST /{job_id}/retry /cancel  DELETE /{job_id}
 memory     GET  /overview /namespace/{ns}  POST /search
            DELETE /item/{id} /namespace/{ns}/source/{source_id} /namespace/{ns}
                  # convergence note: writes/reads/deletes now follow the gateway's auto

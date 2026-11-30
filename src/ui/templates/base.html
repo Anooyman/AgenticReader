@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+{% macro static_asset(path) -%}{{ asset_url(path) if asset_url is defined else ('/static/' ~ path ~ '?v=20') }}{%- endmacro %}<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -20,9 +20,9 @@
     </script>
 
     <!-- CSS -->
-    <link rel="stylesheet" href="/static/css/variables.css?v=13">
-    <link rel="stylesheet" href="/static/css/base.css?v=13">
-    <link rel="stylesheet" href="/static/css/components.css?v=13">
+    <link rel="stylesheet" href="{{ static_asset('css/variables.css') }}">
+    <link rel="stylesheet" href="{{ static_asset('css/base.css') }}">
+    <link rel="stylesheet" href="{{ static_asset('css/components.css') }}">
     <style>
         /* Badge for pending notifications */
         .badge {
@@ -110,16 +110,16 @@
     </div>
 
     <!-- 全站共享：i18n locale 注册 + api.js 唯一出口 + 待处理徽章 -->
-    <script src="/static/js/i18n.js?v=2"></script>
-    <script src="/static/js/locales/base.js?v=2"></script>
-    <script src="/static/js/locales/briefs.js?v=2"></script>
-    <script src="/static/js/locales/chat.js?v=2"></script>
-    <script src="/static/js/locales/config.js?v=2"></script>
-    <script src="/static/js/locales/data.js?v=2"></script>
-    <script src="/static/js/locales/dashboard.js?v=2"></script>
-    <script src="/static/js/locales/structure.js?v=2"></script>
-    <script src="/static/js/api.js?v=6"></script>
-    <script src="/static/js/base-badge.js?v=3"></script>
+    <script src="{{ static_asset('js/i18n.js') }}"></script>
+    <script src="{{ static_asset('js/locales/base.js') }}"></script>
+    <script src="{{ static_asset('js/locales/briefs.js') }}"></script>
+    <script src="{{ static_asset('js/locales/chat.js') }}"></script>
+    <script src="{{ static_asset('js/locales/config.js') }}"></script>
+    <script src="{{ static_asset('js/locales/data.js') }}"></script>
+    <script src="{{ static_asset('js/locales/dashboard.js') }}"></script>
+    <script src="{{ static_asset('js/locales/structure.js') }}"></script>
+    <script src="{{ static_asset('js/api.js') }}"></script>
+    <script src="{{ static_asset('js/base-badge.js') }}"></script>
 
     {% block extra_js %}{% endblock %}
 

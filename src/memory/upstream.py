@@ -107,11 +107,38 @@ _NOTE_NO_REPO = ("未配置上游 LLM-Memory：环境变量 LLM_MEMORY_REPO 未�
                  "或指向的目录无效（它是唯一寻址点）。上游只读视图处于关闭"
                  "状态，本地记忆功能不受影响。")
 
+# AgenticReader 显式使用的三个固定业务命名空间（非仓库路径派生的 slug-<hex>）。
+# 当其中某个命名空间尚未写入首行时，上游单数 `namespace=` 会按未知目录名抛
+# ValueError("... not shaped like one ...")——此时真实语义是"该业务库当前 0 行"，
+# 而非上游故障，不应误报 warning 或回读退役本地旧库。
+_AR_CANONICAL_NAMESPACES = frozenset({"ai-research", "webapp-chat", "AATF"})
+
+
+def _is_uncreated_canonical_ns_error(ns: Any, exc: BaseException) -> bool:
+    return (
+        isinstance(ns, str)
+        and ns in _AR_CANONICAL_NAMESPACES
+        and isinstance(exc, ValueError)
+        and "not shaped like one" in str(exc)
+    )
+
 # SDK client 惰性单例：只有构造成功才缓存——失败不持久化锁死（env 后来
 # 补上了就该活）；锁防并发首建双构造，shutdown() 供应用退出时清缓存。
 _client: Optional[Any] = None
+_client_config_mtime: Optional[float] = None
 _client_lock = threading.Lock()
 _path_lock = threading.Lock()
+
+
+def _config_file_mtime(client: Any) -> Optional[float]:
+    """读取真实 MemoryClient 配置文件的 mtime；测试替身无 _config_path 时返回 None。"""
+    cfg_path = getattr(client, "_config_path", None)
+    if not isinstance(cfg_path, str) or not cfg_path:
+        return None
+    try:
+        return os.path.getmtime(cfg_path)
+    except OSError:
+        return None
 
 
 # ------------------------------------------------------------------ 寻址/构造
@@ -137,17 +164,23 @@ def _build_client() -> Optional[Any]:
     """构造并缓存 MemoryClient。未配置返回 None；构造/import 失败**向上
     raise**，由 _client_for 折叠——不吞异常地当 None 会丢掉"为什么失败"。
     ★不传 namespace=/cwd=：作用域全在调用期显式传，构造期派生名不是缺省。
+    若磁盘上的 `~/.llm-memory/config.json` 发生修改，自动重建实例以加载新端点。
     """
-    global _client
+    global _client, _client_config_mtime
     with _client_lock:
         if _client is not None:
-            return _client
+            cur_mtime = _config_file_mtime(_client)
+            if cur_mtime is None or cur_mtime == _client_config_mtime:
+                return _client
+            logger.info("检测到上游 LLM-Memory 配置文件变更，自动重建 MemoryClient")
+            _client = None
         src = _repo_src()
         if not src:
             return None
         _ensure_src_on_path(src)
         from llm_memoryd.api import MemoryClient  # 函数级惰性，失败由外层折叠
         _client = MemoryClient()
+        _client_config_mtime = _config_file_mtime(_client)
         return _client
 
 
@@ -155,9 +188,10 @@ def shutdown() -> None:
     """清 client 缓存——app.py lifespan 关闭时调，别把上游 SDK 对象带进
     解释器退出。sys.path 注入保持不动：幂等、无害，撤回它反而制造
     "同进程两阶段 import 不同视图"的暗坑。"""
-    global _client
+    global _client, _client_config_mtime
     with _client_lock:
         _client = None
+        _client_config_mtime = None
 
 
 # ------------------------------------------------------------------ 折叠口径
@@ -370,10 +404,16 @@ async def upstream_search(query: str, *, namespace: Optional[str] = None,
     cancel = threading.Event()
 
     def _run():
-        return client.search(query, namespace=namespace, namespaces=namespaces,
-                             deadline_s=_search_deadline_s(),
-                             max_iterations=_search_max_rounds(),
-                             cancel_check=cancel.is_set)
+        try:
+            return client.search(query, namespace=namespace, namespaces=namespaces,
+                                 deadline_s=_search_deadline_s(),
+                                 max_iterations=_search_max_rounds(),
+                                 cancel_check=cancel.is_set)
+        except Exception as exc:  # noqa: BLE001
+            if _is_uncreated_canonical_ns_error(namespace, exc):
+                return {"status": "ok", "results": [], "answer": "",
+                        "iterations": 0, "tool_calls_made": 0}
+            raise
 
     try:
         result = await asyncio.wait_for(asyncio.to_thread(_run),
@@ -404,6 +444,87 @@ async def upstream_search(query: str, *, namespace: Optional[str] = None,
 # wait_for、job_runner 的任务超时）通常比我们先到期，这里的 cap 只兜"上游
 # 根本不该再等下去"的漏网情况。
 _INGEST_HARD_CAP_S = 600.0
+_ENDPOINT_PROBE_TIMEOUT_S = 2.5
+_ENDPOINT_PROBE_TTL_S = 5.0
+# {(host, port): (monotonic_ts, error_str_or_None)}
+_ENDPOINT_PROBE_CACHE: Dict[tuple, tuple] = {}
+# 上游 ingest 内部全程持有单库排他 `store_lock(300s)`（单文件内已由
+# `extract_max_workers` 并发抽取）。在进入 `to_thread` 与 600s 计时器前用进程级
+# 协程锁排队：既消除多卡同时建连 LanceDB / 争抢 `store_lock` 的阻塞与超时误杀，
+# 也保证排队中的卡片在用户点取消时可被 asyncio 立即中断而不泄漏工作线程。
+_ingest_locks_by_loop: Dict[int, asyncio.Lock] = {}
+
+
+def _get_ingest_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    key = id(loop)
+    lock = _ingest_locks_by_loop.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _ingest_locks_by_loop[key] = lock
+    return lock
+
+
+def _probe_tcp_endpoint(url: str, timeout: float = _ENDPOINT_PROBE_TIMEOUT_S) -> Optional[str]:
+    """对 http(s)://host:port 做一次短超时 TCP 连通性预检。
+
+    返回 None 表示可达（或 URL 不是标准网络地址，交由上游自行处理）；
+    返回非空字符串表示连接失败原因。带短 TTL 缓存，避免同批并发卡片对同一
+    死端点重复建连。
+    """
+    import socket
+    import time
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(str(url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    key = (host, port)
+    now = time.monotonic()
+    cached = _ENDPOINT_PROBE_CACHE.get(key)
+    if cached is not None and (now - cached[0]) < _ENDPOINT_PROBE_TTL_S:
+        return cached[1]
+
+    err: Optional[str] = None
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            err = None
+    except OSError as exc:
+        err = exc.strerror or type(exc).__name__
+    _ENDPOINT_PROBE_CACHE[key] = (time.monotonic(), err)
+    return err
+
+
+def _preflight_ingest_endpoints(client: Any) -> Optional[Dict[str, Any]]:
+    """写前检查上游 MemoryClient 配置的 embedding / llm 端点是否可达。
+
+    背景：上游 embedding 常配在局域网地址（如 10.x），离网时 LLM 抽取仍可通、
+    逐 chunk 到 embed 阶段才长超时重试，导致每张简报卡片卡满 600s 硬上限并泄
+    漏后台线程。真实 MemoryClient 暴露 dict 类型的 `client.config`；测试替身
+    没有该结构时直接跳过预检，不影响单测契约。
+    """
+    cfg = getattr(client, "config", None)
+    if not isinstance(cfg, dict):
+        return None
+    for role, section in (("embedding", "embedding"), ("LLM", "llm")):
+        sec = cfg.get(section)
+        endpoint = sec.get("endpoint") if isinstance(sec, dict) else None
+        if not endpoint:
+            continue
+        err = _probe_tcp_endpoint(str(endpoint))
+        if err:
+            logger.warning("上游 ingest 预检未通过：%s 端点不可达 (%s -> %s)",
+                           role, endpoint, err)
+            return {
+                "available": False,
+                "error": "EndpointUnreachable",
+                "endpoint_unreachable": True,
+                "note": (f"上游记忆库 {role} 端点不可达（{endpoint}: {err}）——"
+                         f"请检查局域网/VPN 或上游服务状态后重试"),
+            }
+    return None
 
 def _ingest_accepts_source_id(client: Any) -> bool:
     """这个 client 的 ingest 签名收不收 source_id——**按实例**记，不落全局。
@@ -481,11 +602,15 @@ async def upstream_ingest(path: str, source_type: str, namespace: str,
         return {"available": False, "error": "ValueError",
                 "note": "namespace 为空：上游会退化成按 path 派生 slug 名，"
                         "这是静默写错库而不是失败，已拒绝"}
+    preflight_fail = await asyncio.to_thread(_preflight_ingest_endpoints, client)
+    if preflight_fail is not None:
+        return preflight_fail
     try:
-        result = await asyncio.wait_for(
-            asyncio.to_thread(_call_ingest, client, str(path), str(source_type),
-                              str(namespace) if namespace else None, source_id),
-            timeout=_INGEST_HARD_CAP_S)
+        async with _get_ingest_lock():
+            result = await asyncio.wait_for(
+                asyncio.to_thread(_call_ingest, client, str(path), str(source_type),
+                                  str(namespace) if namespace else None, source_id),
+                timeout=_INGEST_HARD_CAP_S)
     except asyncio.TimeoutError:
         logger.warning("上游 ingest 超过 %ss 硬上限放弃等待（写路无 cancel 通道，"
                        "后台线程仍在跑完自己的管线）：%s", _INGEST_HARD_CAP_S, path)
@@ -707,7 +832,19 @@ def _browse(tag: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 —— 没有这面的旧 checkout 要说人话
         return _fail(tag, exc)
     kwargs.setdefault("limit", None)
-    out = _fold_call(tag, _call_with_cap(fn, kwargs, tag))
+    raw = _call_with_cap(fn, kwargs, tag)
+    if "_error" in raw and _is_uncreated_canonical_ns_error(kwargs.get("namespace"), raw["_error"]):
+        ns_name = kwargs["namespace"]
+        return {
+            "available": True,
+            "rows": [],
+            "total": 0,
+            "returned": 0,
+            "truncated": False,
+            "namespaces": [ns_name],
+            "scoped": True,
+        }
+    out = _fold_call(tag, raw)
     if out.get("available") and out.get("truncated"):
         logger.warning("上游 %s 返回被截断：%s/%s 行——浏览面板能画，但拿它做"
                        "入库计数会偏少", tag, out.get("returned"), out.get("total"))

@@ -18,7 +18,7 @@ class ScraperConfig:
         max_retries: Maximum number of retry attempts
         retry_delay: Delay between retries in seconds
     """
-    base_dir: Path = field(default_factory=lambda: Path("scraper_data"))
+    base_dir: Path = field(default_factory=lambda: Path("scraped_data"))
     timeout: int = 30000
     headless: bool = True
     user_agent: str = (

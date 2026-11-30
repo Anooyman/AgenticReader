@@ -276,7 +276,7 @@ class IndexingTools:
         Returns:
             (agenda_dict, has_toc): 目录字典和是否找到目录的标志
         """
-        from src.utils.helpers import extract_data_from_LLM_res
+        from src.agents.common.json_utils import parse_llm_json
         from .prompts import IndexingRole
 
         logger.info(f"📖 [Tool:extract_toc] 尝试从前 {max_pages} 页提取目录")
@@ -304,7 +304,7 @@ class IndexingTools:
                 return None, False
 
             # 解析 LLM 返回的结果
-            result = extract_data_from_LLM_res(response)
+            result = parse_llm_json(response, expect=list, default=None)
 
             if not result or not isinstance(result, list) or len(result) == 0:
                 logger.info("未在前几页检测到目录结构")
@@ -347,7 +347,8 @@ class IndexingTools:
         Returns:
             agenda_dict: 目录字典 {title: [pages]}
         """
-        from src.utils.helpers import extract_data_from_LLM_res, group_data_by_sections_with_titles
+        from src.agents.common.json_utils import parse_llm_json
+        from src.utils.helpers import group_data_by_sections_with_titles
         from .prompts import IndexingRole
 
         logger.info(f"🔍 [Tool:analyze_structure] 开始分析全文结构: {len(pdf_data_list)} 页")
@@ -379,7 +380,7 @@ class IndexingTools:
                 )
 
                 if response:
-                    result = extract_data_from_LLM_res(response)
+                    result = parse_llm_json(response, expect=list, default=None)
                     if isinstance(result, list):
                         all_agenda_list.extend(result)
 
