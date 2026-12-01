@@ -5,8 +5,8 @@
    （AATF 卡片正文的 链接：/PDF： 行，或正文里的裸 arxiv/pdf 链接）——
    这是 /chat 回复能挂下载按钮的源头，没有它 LLM 只引 source_id；
 2. memory_search 子 agent 的 _shape_hits 原样透传 url；
-3. POST /api/v1/briefs/fetch-pdf 的行为契约（arxiv 名映射 / exists 幂等 /
-   非 PDF 400 / HTTP 错误 502 / 非法名 400）。
+3. POST /api/v1/briefs/fetch-pdf 的行为契约（arxiv 名映射 / abs→pdf 换链 /
+   exists 幂等 / 非 PDF 400 / HTTP 错误 502 / 非法名 400）。
 
 全程不碰网络与真实 LanceDB：httpx 客户端与 documents 索引任务都被
 monkeypatch 替换。
@@ -254,6 +254,47 @@ def test_fetch_pdf_rejects_non_pdf_body(app_client, dns, monkeypatch):
     # 失败后不留半截文件
     assert not list(briefs.PDF_DIR.glob("*.pdf"))
     assert not list(briefs.PDF_DIR.glob("*.part*"))
+
+
+def test_fetch_pdf_abs_link_is_downloaded_as_pdf_form(app_client, dns, monkeypatch):
+    """对话里点得到的 arxiv 链接都是 /abs/ 摘要页：它回 200 且不跳 /pdf/，照原样
+    GET 拿回来的是 HTML，被魔数判成"不是有效的 PDF 文件"——用户看到的就只有
+    右上角那条"下载入库失败"。所以下载前必须把 path 换成 /pdf/。
+    （重管线那侧本来就是按 briefs_parser 的 pdf_url=/pdf/{id} 下载的，这条
+      按钮路以前只在 exists 分支测过 abs URL，真发 HTTP 的这一半没人测。）"""
+    client, index_calls = app_client
+    requested = _mock_http(monkeypatch, routes={
+        "https://arxiv.org/abs/2611.36730": {"chunks": (b"<!DOCTYPE html><html>",)},
+        "https://arxiv.org/pdf/2611.36730": {"chunks": (b"%PDF-1.7", b"paper body")},
+    })
+    r = client.post("/api/v1/briefs/fetch-pdf",
+                    json={"url": "https://arxiv.org/abs/2611.36730"})
+    assert r.status_code == 200, r.json()
+    assert r.json()["status"] == "started"
+    # 摘要页一次都不该发出去（少一跳还顺手省掉被 HTML 顶掉的 400）
+    assert requested == ["https://arxiv.org/pdf/2611.36730"]
+    assert (briefs.PDF_DIR / "2611.36730.pdf").read_bytes() == b"%PDF-1.7paper body"
+    assert [c["doc_name"] for c in index_calls] == ["2611.36730.pdf"]
+
+
+def test_pdf_url_for_download_keeps_host_and_version():
+    """只动 path：镜像主机与版本号原样留着，认不出的形状一律不猜。"""
+    assert briefs._pdf_url_for_download(
+        "https://arxiv.org/abs/1706.03762v7") == "https://arxiv.org/pdf/1706.03762v7"
+    assert briefs._pdf_url_for_download(
+        "https://export.arxiv.org/abs/2601.00001") == "https://export.arxiv.org/pdf/2601.00001"
+    assert briefs._pdf_url_for_download(
+        "http://arxiv.org/abs/2601.00002v1.pdf") == "http://arxiv.org/pdf/2601.00002v1"
+    # 已经是直链 / 非 arxiv / arxiv 的非条目路径：原样返回
+    assert briefs._pdf_url_for_download(
+        "https://arxiv.org/pdf/2601.00003") == "https://arxiv.org/pdf/2601.00003"
+    assert briefs._pdf_url_for_download(
+        "https://example.com/paper.pdf") == "https://example.com/paper.pdf"
+    assert briefs._pdf_url_for_download(
+        "https://arxiv.org/list/cs.AI/recent") == "https://arxiv.org/list/cs.AI/recent"
+    # query 不能顺手抹掉（abs 页常带 ?context= 之类）
+    assert briefs._pdf_url_for_download(
+        "https://arxiv.org/abs/2601.00004?context=cs") == "https://arxiv.org/pdf/2601.00004?context=cs"
 
 
 def test_fetch_pdf_http_error_maps_502(app_client, dns, monkeypatch):

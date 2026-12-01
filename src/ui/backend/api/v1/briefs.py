@@ -13,7 +13,7 @@ import os
 import re
 import threading
 import uuid
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -205,6 +205,9 @@ _FETCH_MAX_REDIRECTS = 5
 _NAME_SAFE_RE = re.compile(r"^[\w][\w.+ -]*$", re.UNICODE)
 _ARXIV_URL_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(?:v\d+)?(?:[.#][^/?]*)?(?:[?#].*)?$",
                            re.IGNORECASE)
+# 摘要页/直链的 path 形状：/abs/<id>[vN][.pdf] 或 /pdf/<id>[vN][.pdf]
+_ARXIV_PATH_RE = re.compile(r"^/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,5})(v\d+)?(?:\.pdf)?/?$",
+                            re.IGNORECASE)
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +260,28 @@ def _pdf_doc_name_from_url(url: str) -> str:
     if not last or not _NAME_SAFE_RE.match(last):
         return ""
     return last
+
+
+def _pdf_url_for_download(url: str) -> str:
+    """把 arXiv 摘要页链接换成同 id 的 PDF 直链，其余原样返回。
+
+    /abs/<id> 是 HTML 摘要页：返回 200、**不**往 /pdf/<id> 跳转，直接 GET 拿回
+    来的是 text/html，过不了下面的 %PDF- 魔数校验——用户看到的就是右上角那条
+    "下载入库失败：目标不是有效的 PDF 文件"。而对话里点得到的 arxiv 链接恰好
+    都是 abs 形态（memory_search 的兜底 url、模型正文里的链接、AATF 卡的
+    "链接："行），重管线那侧下载的却是 briefs_parser 造好的
+    pdf_url=/pdf/{id}——两边不对称的缝正好漏在这条按钮路上。
+
+    这里只做 path 段的 abs→pdf 替换：主机（含 export.arxiv.org 镜像）与版本
+    号都原样留着，SSRF 校验仍逐跳照旧，多跳/镜像的行为一条没动。
+    """
+    parsed = urlsplit(url)
+    if not (parsed.hostname or "").lower().endswith("arxiv.org"):
+        return url
+    m = _ARXIV_PATH_RE.match(parsed.path or "")
+    if not m:
+        return url
+    return urlunsplit(parsed._replace(path=f"/pdf/{m.group(1)}{m.group(2) or ''}"))
 
 
 def _index_status_of(doc_name_no_suffix: str) -> tuple[str, str]:
@@ -335,9 +360,8 @@ async def post_fetch_pdf(body: dict, background_tasks: BackgroundTasks):
     # force: true —— 强制重下一遍，跳过"文件已存在"这条捷径。给前端的
     # "重试/继续检查索引"用的：文件可能是半截的（截断/写坏），光等索引
     # 永远等不出来，重试总得有点新动作。
-    # TODO(review-beta 交接给 lead)：ui 侧要真用上得在 api.js 的
-    # briefs.fetchPdf 上把这个键透传出来——api.js 不在本任务的
-    # writeScopes 里，我没动它，别把它当成已接通。
+    # force 这条键 UI 侧已经接通：api.js 的 briefs.fetchPdf 会原样带出
+    # force，paper-ingest.js 在"文件已在库但没索引"的下一次重试里会带上它。
     force = bool((body or {}).get("force"))
     if not url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="url 必须是 http(s) 链接")
@@ -377,7 +401,8 @@ async def post_fetch_pdf(body: dict, background_tasks: BackgroundTasks):
         async with httpx.AsyncClient(follow_redirects=False,
                                      timeout=httpx.Timeout(30.0, read=120.0),
                                      headers={"User-Agent": "Mozilla/5.0 (AgenticReader brief fetch)"}) as client:
-            current = url
+            # abs 摘要页先换成 PDF 直链，之后每跳仍走 _guard_url 重新校验
+            current = _pdf_url_for_download(url)
             for _hop in range(_FETCH_MAX_REDIRECTS + 1):
                 await asyncio.to_thread(_guard_url, current)
                 async with client.stream("GET", current) as resp:
@@ -395,8 +420,15 @@ async def post_fetch_pdf(body: dict, background_tasks: BackgroundTasks):
                         async for chunk in resp.aiter_bytes(1 << 16):
                             if first:
                                 if not chunk.startswith(b"%PDF-"):
-                                    raise HTTPException(status_code=400,
-                                                        detail="目标不是有效的 PDF 文件")
+                                    # 带上返回的 content-type：这条 400 最常见的
+                                    # 成因是链接根本不是 PDF 直链（摘要页/落地
+                                    # 页），光说"不是有效 PDF"用户没法自查
+                                    ctype = (resp.headers.get("content-type")
+                                             or "").split(";")[0].strip()
+                                    hint = f"（对方返回 {ctype}）" if ctype else ""
+                                    raise HTTPException(
+                                        status_code=400,
+                                        detail=f"目标不是有效的 PDF 文件{hint}")
                                 first = False
                             downloaded += len(chunk)
                             if downloaded > _FETCH_PDF_MAX_BYTES:
