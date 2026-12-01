@@ -3,6 +3,13 @@
  */
 
 class ChatApp {
+    // 缺省作用域的展示视图，与 src/memory/gateway 的 DEFAULT_SEARCH_NAMESPACES
+    // 逐字同源；gateway 侧新增/改名缺省项时这里要跟着对点。
+    // 注：必须定义在 ChatApp 自身（而非 mixin 原型），因为 mixin 混入只拷贝 prototype 描述符。
+    static get DEFAULT_MEMORY_SCOPES() {
+        return ['ai-research', 'webapp-chat'];
+    }
+
     constructor() {
         // 工具/文档选择（替代旧的 mode）
         this.enabledTools = [];

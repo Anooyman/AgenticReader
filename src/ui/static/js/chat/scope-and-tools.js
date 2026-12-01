@@ -215,12 +215,8 @@
     }
 
     // ==================== 记忆检索范围（会话级，D-B 缺省=白名单） ====================
-
-    // 缺省作用域的展示视图，与 src/memory/gateway 的 DEFAULT_SEARCH_NAMESPACES
-    // 逐字同源；gateway 侧新增/改名缺省项时这里要跟着对点。
-    static get DEFAULT_MEMORY_SCOPES() {
-        return ['ai-research', 'webapp-chat'];
-    }
+    // 缺省白名单常量定义在 ChatApp.DEFAULT_MEMORY_SCOPES（见 chat.js），
+    // 与 src/memory/gateway.DEFAULT_SEARCH_NAMESPACES 逐字同源。
 
     /**
      * 从会话文件恢复 memory_namespaces（旧 session 缺该键 → null = 缺省，
