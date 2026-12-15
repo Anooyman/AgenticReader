@@ -60,15 +60,25 @@ TIMEOUTS = {
     # 轻量入库：一天 ≈ 数十张卡片，每张递一次上游 `ingest(source_type=brief)`
     # 走 agentic 抽取（实测单份摘要级文档 ~94s，卡片量级同阶）。
     # 这里曾是 10min——那是"零 LLM 本地直写，解析 HTML+串行 embedding，一天
-    # 几分钟"旧口径的遗产；收敛把这张卡的真实成本抬到小时级，预算却没跟上，
-    # 2026-11-25 用户按 22/23/24 三天全部精确 600s 撞超时（任务标 failed、
-    # 而超时前已递出去的卡片已落库，memory 里看得到内容——正是这条脱节的
-    # 直接证据）。按 57 卡/天 × ~60-90s 给到 60min；上游 hash-dedup 幂等，
-    # 真超了也只是断点续跑的问题，重试自动续上。
-    "load_brief_date": 60 * 60,
+    # 几分钟"旧口径的遗产；2026-11-25 抬到 60min，按 ~30 卡/天 × ~90s 算留了
+    # 一倍余量。60min 在 2026-12-07 实测被证伪：12-03～12-06 四个冷天批量
+    # 入库全部精确撞 3600s 超时、日期分别卡在 153/161/221 行（完成日参照
+    # ~240-250 行）。根因不是卡死：上游是单写者存储，per-card ingest 本身就
+    # 是吞吐上限——`upstream_ingest` 的 `_get_ingest_lock` 让卡片排队执行
+    # （上游 store_lock 全局独占，并发本身无收益，锁只是排队不挨刀），
+    # 31 卡 × ~90s ≈ 47min 已经贴到 60min 天花板上，再遇上个别卡片磨到
+    # 600s 硬 cap 就整批超时。dedup 是抽取前跳过的，"重试续上未入库的"
+    # 属实，但每轮重试要为残余卡片再付一轮全额抽取，越攒越慢不是收敛。
+    # 抬到 3h：让一个冷天在一次尝试内跑完，而不是靠反复 60min 撞墙碰运气。
+    "load_brief_date": 180 * 60,
 }
 
 ACTIVE_STATUSES = ("queued", "running", "cancelling")
+
+# 轻量入库撞时间盒后自动续排的轮数上限（不含首轮）。续排是幂等的
+# （上游抽取前按 chunk hash 跳过已落库卡片），上限只防"上游真死了
+# 却无限静默重排"——那该是失败，该让人看。
+MAX_AUTO_RESUMES = 3
 
 _queue: Optional[asyncio.Queue] = None
 _state_lock: Optional[asyncio.Lock] = None
@@ -130,12 +140,17 @@ def list_jobs() -> list:
 
 # ---- 入队 ----
 
-async def enqueue(kind: str, target: str, title: str = "", item_type: str = None) -> dict:
+async def enqueue(kind: str, target: str, title: str = "", item_type: str = None,
+                  resume_attempt: int = None) -> dict:
     """登记一个任务并放进车道。
 
     同一个 target 已经在排队或运行中时直接返回那一条，不重复入队——用户
     连点两下"加载"不该跑两遍，而重复跑同一个 item 会让两次调用同时改
     同一批 queue 条目。
+
+    resume_attempt 是给"轻量入库自动续跑"用的计数器：只有超时自动续排的
+    任务带它（原任务 +1），手动重试不带——手动重试意味着用户看过这个任务，
+    续跑预算该从头再算一次。
     """
     async with _state_lock:
         data = _load_jobs()
@@ -155,6 +170,8 @@ async def enqueue(kind: str, target: str, title: str = "", item_type: str = None
             "finished_at": None,
             "error": None,
         }
+        if resume_attempt is not None:
+            job["resume_attempt"] = int(resume_attempt)
         data["jobs"].append(job)
         _save_jobs(data)
 
@@ -342,10 +359,25 @@ async def _run_job(job: dict) -> dict:
                 gateway.load_brief_date(target), timeout=TIMEOUTS["load_brief_date"],
             )
         except asyncio.TimeoutError:
+            # 超时不该直接刷红：上游是单写者，冷天耗时只能贴着
+            # 卡数×单卡抽取时间走，个别长尾卡再磨蹭一下就会越过时间盒。
+            # load_brief_date 天然幂等续跑（上游在抽取前就按 chunk hash
+            # 跳过已落库的卡片），续排一个任务没有额外代价，红字才是
+            # 代价——所以这里自动续排，用满 MAX_AUTO_RESUMES 轮才认输
+            # （那时多半真是上游出了状况，值得让人看一眼）。
+            attempt = int(job.get("resume_attempt") or 0)
+            if attempt < MAX_AUTO_RESUMES:
+                return {"ok": True,
+                        "detail": (f"时间盒（{TIMEOUTS['load_brief_date'] // 60}分钟）用尽，"
+                                   f"当天尚未全部入库——已在后台自动续跑"
+                                   f"（第 {attempt + 1}/{MAX_AUTO_RESUMES} 轮，幂等不重复）"),
+                        "auto_enqueue": {"kind": "load_brief_date", "target": target,
+                                         "title": job.get("title") or f"轻量入库 {target}",
+                                         "resume_attempt": attempt + 1}}
             return {"error": f"加载简报 {target} 超时"
                              f"（>{TIMEOUTS['load_brief_date']}s）"
-                             "——已递出的卡片已入库，重试会续上未入库的"
-                             "（幂等，不重复）"}
+                             f"——自动续跑 {MAX_AUTO_RESUMES} 轮后仍未完成，"
+                             "请检查上游 LLM-Memory 服务是否正常"}
         except Exception as e:  # noqa: BLE001
             return {"error": f"加载简报 {target} 失败: {e}"}
 
@@ -426,6 +458,14 @@ async def run_forever() -> None:
                     fields["detail"] = outcome["detail"]
                 await _update_job(job_id, **fields)
                 logger.info("任务完成 %s: %s", job_id[:8], job["target"])
+                # 轻量入库撞时间盒的自动续排：上一轮标记成 done（带
+                # detail 说明）、续排的任务紧接着进车道——用户看到的
+                # 是一串"续跑中"而不是最后一根红针。
+                if outcome.get("auto_enqueue"):
+                    spec = outcome["auto_enqueue"]
+                    await enqueue(spec["kind"], spec["target"],
+                                  title=spec.get("title", ""),
+                                  resume_attempt=spec.get("resume_attempt"))
         except asyncio.CancelledError:
             logger.info("管线任务 worker 停止")
             raise

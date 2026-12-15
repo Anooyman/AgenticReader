@@ -207,6 +207,58 @@ def test_run_job_load_exception_maps_to_error(monkeypatch):
     assert "轻量入库中途炸了" in out["error"]
 
 
+# ---- 超时自动续排：红字不该是冷天的默认结局 ----
+
+def _run_load_slow(monkeypatch, attempt):
+    """让 load_brief_date "跑不完"：塞一个必超 wait_for 的慢实现，
+    时间盒改成 10ms，真实预算不参与，测试只钉续排的形状。"""
+    async def slow(date):
+        await asyncio.sleep(0.05)
+        return {"loaded": True, "skipped": False, "errors": []}
+    monkeypatch.setattr(gateway, "load_brief_date", slow)
+    monkeypatch.setitem(job_runner.TIMEOUTS, "load_brief_date", 0.01)
+    job = {"job_id": "j1", "kind": "load_brief_date", "target": "2026-11-13",
+           "title": "轻量入库 2026-11-13", "item_type": None}
+    if attempt:
+        job["resume_attempt"] = attempt
+    return asyncio.run(job_runner._run_job(job))
+
+
+def test_run_job_load_timeout_auto_resumes_not_red(monkeypatch):
+    """撞时间盒 → 任务按成功收尾（detail 说明在续跑）+ auto_enqueue
+    把下一轮排进车道，resume_attempt +1——幂等续跑没有代价，红字才有。"""
+    out = _run_load_slow(monkeypatch, 0)
+    assert out.get("ok") is True
+    assert "自动续跑" in out["detail"]
+    spec = out["auto_enqueue"]
+    assert spec["kind"] == "load_brief_date" and spec["target"] == "2026-11-13"
+    assert spec["resume_attempt"] == 1
+
+
+def test_run_job_load_timeout_exhausted_falls_back_to_failure(monkeypatch):
+    """续跑轮数用满后才认输：error 要把"自动续跑已用完 + 该查上游"说全，
+    不再悄悄排下一轮（上游真死了该让人看，不是无限静默重排）。"""
+    out = _run_load_slow(monkeypatch, job_runner.MAX_AUTO_RESUMES)
+    assert "超时" in out["error"] and "自动续跑" in out["error"]
+    assert "auto_enqueue" not in out
+
+
+async def test_auto_resume_enqueue_carries_attempt_and_queues(tmp_path, monkeypatch):
+    """run_forever 消费 auto_enqueue 走的就是 enqueue——这里钉两个契约：
+    resume_attempt 落在新任务行上（链路计数跨轮有效），且真的进了车道。"""
+    _seed_ledger(tmp_path, monkeypatch, [])
+    q = asyncio.Queue()
+    monkeypatch.setattr(job_runner, "_queue", q)
+    job = await job_runner.enqueue("load_brief_date", "2026-11-13",
+                                   title="轻量入库 2026-11-13", resume_attempt=2)
+    assert job["resume_attempt"] == 2
+    assert job_runner._load_jobs()["jobs"][0]["resume_attempt"] == 2
+    assert q.get_nowait() == job["job_id"]
+    # 手动重试不带 resume_attempt——用户看过任务，续跑预算从头再算。
+    manual = await job_runner.enqueue("load_brief_date", "2026-11-14", title="t")
+    assert "resume_attempt" not in manual
+
+
 # ---- delete_job：终态才许删，运行中先取消 ----
 
 def _seed_ledger(tmp_path, monkeypatch, jobs):
