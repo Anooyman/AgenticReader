@@ -87,7 +87,7 @@ LLM_CONFIG = {
 
     # OpenAI 配置
     "openai_api_key": os.getenv("OPENAI_API_KEY"),
-    "openai_model_name": os.getenv("OPENAI_MODEL_NAME", "gpt-6-luna"),
+    "openai_model_name": os.getenv("OPENAI_MODEL_NAME", "muse-ember-1.1"),
     "openai_base_url": os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1/"),
 
     # Ollama 配置

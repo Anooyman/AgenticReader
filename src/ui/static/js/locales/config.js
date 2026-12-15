@@ -47,7 +47,7 @@
             '显示名': 'Display name',
             '留空沿用环境变量': 'Leave blank to inherit the environment variable',
             '如 GPT-6 via Trend': 'e.g. GPT-6 via Trend',
-            '如 gpt-6-luna': 'e.g. gpt-6-luna',
+            '如 muse-ember-1.1': 'e.g. muse-ember-1.1',
             '当前': 'Current',
             '设为当前': 'Set as current',
             '复制为条目': 'Copy as entry',

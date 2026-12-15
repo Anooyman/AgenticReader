@@ -120,8 +120,8 @@ def get_current_pdf_preset() -> str:
 # 模型注册表（UI 可配置的多模型列表，类似 DSH 的 provider+model 组合方式）
 #
 # 数据落在 app_config.json 的 "models" 键：
-#   {"models": {"openai": {"current": "GPT-6", "items": [
-#       {"name": "GPT-6", "model": "gpt-6-luna",
+#   {"models": {"openai": {"current": "Muse Ember", "items": [
+#       {"name": "Muse Ember", "model": "muse-ember-1.1",
 #        "base_url": null, "api_key": "..."}]}}}
 # LLM 构造链路经 settings.resolve_model_config() 读取覆盖值。
 # ============================================================================
@@ -130,7 +130,7 @@ def get_current_pdf_preset() -> str:
 class ModelEntry(BaseModel):
     """注册表里的单个模型条目"""
     name: str                      # 显示名，provider 内唯一（如 "GPT-6 via Trend"）
-    model: str                     # 模型名（如 "gpt-6-luna"）
+    model: str                     # 模型名（如 "muse-ember-1.1"）
     base_url: Optional[str] = None # 覆盖该 provider 的 base_url / endpoint
     api_key: Optional[str] = None  # 覆盖 API key（只写不回显）
 

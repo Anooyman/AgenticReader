@@ -102,7 +102,7 @@ class ConfigManager {
         const infoDiv = document.getElementById('provider-info');
         const providerInfo = {
             'azure': '<p><strong>Azure OpenAI</strong> - 使用 Microsoft Azure 托管的 OpenAI 服务</p><p>需要配置: CHAT_API_KEY, CHAT_AZURE_ENDPOINT, CHAT_DEPLOYMENT_NAME</p>',
-            'openai': '<p><strong>OpenAI</strong> - 使用 OpenAI 官方 API</p><p>需要配置: OPENAI_API_KEY, OPENAI_MODEL_NAME (默认: gpt-6-luna)</p>',
+            'openai': '<p><strong>OpenAI</strong> - 使用 OpenAI 官方 API</p><p>需要配置: OPENAI_API_KEY, OPENAI_MODEL_NAME (默认: muse-ember-1.1)</p>',
             'ollama': '<p><strong>Ollama</strong> - 使用本地运行的 Ollama 模型</p><p>需要配置: OLLAMA_BASE_URL (默认: http://localhost:11434), OLLAMA_MODEL_NAME</p>',
             'gemini': '<p><strong>Gemini</strong> - 使用 Google Generative AI 服务</p><p>需要配置: GEMINI_API_KEY, GEMINI_MODEL_NAME (默认: gemini-1.5-pro), GEMINI_BASE_URL (可选)</p>'
         };
