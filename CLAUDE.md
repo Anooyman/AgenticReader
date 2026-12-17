@@ -232,7 +232,7 @@ CLI: main.py [i] → core/document_management/indexer.py index_pdf_document()
 
 ### 每日简报管线（UI 后台驱动）
 ```
-BRIEFS_DIR 下 HTML（env BRIEFS_DIR，默认 ~/Desktop/AATF-Intelligence-Briefs）
+BRIEFS_DIR 下 HTML（env BRIEFS_DIR；默认见 src/pipeline/paths.py）
 → briefs 页面 /api/v1/briefs 勾选"加载"（或 CLI python -m src.pipeline.sync_pipeline_queue）
 → data/pipeline/pipeline_queue.json（queue_store.py 是唯一允许写它的模块）
 → job_runner 后台车道（串行 + asyncio.wait_for 超时，状态落 data/pipeline/webapp_jobs.json）

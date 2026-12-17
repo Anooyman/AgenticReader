@@ -232,7 +232,7 @@ python tests/test_imports.py   # zero-dependency import smoke test, no network, 
 
 **Delete / clean data**: `/data` supports deleting only a document's images or vector DB (freeing space while keeping parsed results so re-indexing skips re-parsing), batch delete, and `cleanup/smart` by age; all deletions funnel through the single implementation `src/core/document_management/delete_service.py`.
 
-**Run the daily brief pipeline**: put brief HTMLs under `BRIEFS_DIR` (env-overridable; default `~/Desktop/AATF-Intelligence-Briefs`) → check "load" on `/briefs` → job_runner processes them in the background; summaries land in `data/pipeline/summaries/` and enter memory.
+**Run the daily brief pipeline**: put brief HTMLs under `BRIEFS_DIR` (env-overridable; default in `src/pipeline/paths.py`) → check "load" on `/briefs` → job_runner processes them in the background; summaries land in `data/pipeline/summaries/` and enter memory.
 
 **Use a different model per agent**: edit `AGENT_MODEL_OVERRIDES` in `src/config/model_overrides.py` (looked up by agent name).
 
@@ -269,7 +269,7 @@ python tests/test_imports.py   # zero-dependency import smoke test, no network, 
 | `CORS_ORIGINS` | comma-separated origins; defaults allow only localhost/127.0.0.1:8000; `*` disables credentials automatically |
 | `PROVIDER` | provider fallback for the CLI and other paths without UI config |
 | `RETRIEVAL_DEDUP_WINDOW` | retrieval dedup round window, default 5 |
-| `BRIEFS_DIR` | brief HTML directory, default `~/Desktop/AATF-Intelligence-Briefs` |
+| `BRIEFS_DIR` | brief HTML directory, default in `src/pipeline/paths.py` (env-overridable) |
 | `LLM_MEMORY_REPO` | path to the upstream LLM-Memory checkout — the single addressing point for the read-only facade (in-process SDK primary, optional MCP stdio decision plane); unset or invalid means upstream reports `available:false` + note, local features entirely unaffected |
 | `LLM_MEMORY_MCP_ENABLED` | `=1` enables the optional MCP stdio decision plane (`python -m llm_memoryd.mcp --tools memory_why,memory_pack` — the why/pack tools must be explicitly opened); off by default — with neither variable set, default behavior is entirely unaffected |
 | `MEMORY_STORE_MODE` | memory storage routing switch: `auto` (**default**) = the single gateway decision point picks the route, upstream when `LLM_MEMORY_REPO` is usable and the legacy local path otherwise; `local` = force the legacy local path (a debugging/comparison kill switch — upstream is not written to even when available); `upstream` = the opposite hard setting, unreachable upstream raises `RuntimeError` instead of falling back, which is what actually retires the legacy workflow. Both directions are env-level and decided at the **one** gateway point, never per call site. Leaving it unset together with `LLM_MEMORY_REPO` means every route stays legacy, zero change for dev/CI. It affects write/read routing only and does **not** touch the `LLM_MEMORY_MCP_ENABLED` read-only decision plane |

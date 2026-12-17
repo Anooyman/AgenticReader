@@ -233,7 +233,7 @@ python tests/test_imports.py   # 零依赖 import 冒烟，不联网不调 LLM
 
 **删除/清理数据**：`/data` 页支持只删某文档的 Images 或 Vector DB（释放空间而保留解析结果，重建索引免重解析）、批量删除、`cleanup/smart` 按天数清理；所有删除收敛到唯一实现 `src/core/document_management/delete_service.py`。
 
-**跑每日简报**：把简报 HTML 放入 `BRIEFS_DIR`（env 可改，默认 `~/Desktop/AATF-Intelligence-Briefs`）→ `/briefs` 页勾选"加载" → 后台 job_runner 自动处理，摘要进 `data/pipeline/summaries/` 并写入记忆。
+**跑每日简报**：把简报 HTML 放入 `BRIEFS_DIR`（env 可改，默认见 `src/pipeline/paths.py`）→ `/briefs` 页勾选"加载" → 后台 job_runner 自动处理，摘要进 `data/pipeline/summaries/` 并写入记忆。
 
 **给不同 Agent 换不同模型**：编辑 `src/config/model_overrides.py` 的 `AGENT_MODEL_OVERRIDES`（按 agent 名查表）。
 
@@ -270,7 +270,7 @@ python tests/test_imports.py   # 零依赖 import 冒烟，不联网不调 LLM
 | `CORS_ORIGINS` | 逗号分隔来源列表，默认只放行 localhost/127.0.0.1:8000；含 `*` 时自动关闭凭据 |
 | `PROVIDER` | CLI 等无 UI 配置时的 provider 回退 |
 | `RETRIEVAL_DEDUP_WINDOW` | 检索去重的轮次窗口，默认 5 |
-| `BRIEFS_DIR` | 简报 HTML 目录，默认 `~/Desktop/AATF-Intelligence-Briefs` |
+| `BRIEFS_DIR` | 简报 HTML 目录，默认见 `src/pipeline/paths.py`（env 可改） |
 | `LLM_MEMORY_REPO` | 上游 LLM-Memory 的 checkout 路径——只读门面（SDK 进程内为主 / 可选 MCP stdio 决策面）的唯一寻址点；未设或路径无效时上游一律报 `available:false` + note，本地功能零影响 |
 | `LLM_MEMORY_MCP_ENABLED` | `=1` 时启用可选的 MCP stdio 决策面（`python -m llm_memoryd.mcp --tools memory_why,memory_pack`，why/pack 工具需显式开）；默认关闭——两个变量都不设，默认行为完全不受影响 |
 | `MEMORY_STORE_MODE` | 记忆存储的路由开关：`auto`（**默认**）＝ gateway 一处决策点自动选路，`LLM_MEMORY_REPO` 可用走上游、否则回落本地旧路；`local` ＝ 强制本地旧路（排障/对照用的 kill switch，上游可用也不写上游）；`upstream` ＝ 反向的硬档，上游不可达就抛 `RuntimeError` 而不回落，这才是把“旧 workflow”真正关掉的那个开关。两个方向都是 env 级、都在 gateway 那**一处**判定，不是逐调用点的政策。它与 `LLM_MEMORY_REPO` 都不设＝全部走旧路，dev/CI 零变化。只影响写/读路由，**不**影响 `LLM_MEMORY_MCP_ENABLED` 那条只读决策面 |
