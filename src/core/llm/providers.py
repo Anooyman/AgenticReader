@@ -134,6 +134,9 @@ class OpenAILLMProvider(LLMProviderBase):
             # openai_embedding_model / env OPENAI_EMBEDDING_MODEL）；这里以前读的是
             # "openai_model"，settings 里没有这个键，配置被静默忽略。
             model=kwargs.get("model", get_embedding_model_name("openai")),
+            # 火山方舟 Coding Plan 的 doubao-embedding-vision 接受原始文本数组；
+            # LangChain 默认按 OpenAI token id 数组发送，会被 Ark 400 拒绝。
+            check_embedding_ctx_length=kwargs.get("check_embedding_ctx_length", False),
             max_retries=kwargs.get("max_retries", 5)
         )
 

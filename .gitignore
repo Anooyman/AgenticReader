@@ -108,6 +108,11 @@ poetry.lock
 data/ 
 scraped_data/
 
+# API 路由包是源码而非运行数据；上面的 data/ 规则会误伤它（拆分后漏提交的
+# __init__.py 聚合路由即由此而来）。
+!src/ui/backend/api/v1/data/
+!src/ui/backend/api/v1/data/__init__.py
+
 # ==================== Wave 0 hygiene ====================
 # Secrets and their backups (src/.env, *.bak-YYYYMMDD-* snapshots)
 .env*

@@ -108,6 +108,9 @@ _KNOWN_DIMENSIONS = {
     "mxbai-embed-large": 1024,
     "all-minilm": 384,
     "snowflake-arctic-embed": 1024,
+    # 火山方舟 Coding Plan 的多模态 embedding；当前按 2048 维使用。
+    "doubao-embedding-vision-251215": 2048,
+    "doubao-embedding-vision-250615": 2048,
 }
 
 _DEFAULT_DIMENSIONS = 1536  # ada-002 是当前配置里两个 provider 的共同默认
@@ -194,4 +197,3 @@ def get_embedding_dimensions(provider: Optional[str] = None) -> int:
             return _KNOWN_DIMENSIONS[default_model]
         return _DEFAULT_DIMENSIONS
     return _KNOWN_DIMENSIONS.get(model_name, _DEFAULT_DIMENSIONS)
-
