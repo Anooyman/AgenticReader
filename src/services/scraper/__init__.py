@@ -1,1 +1,0 @@
-"""Playwright web scraper package."""
