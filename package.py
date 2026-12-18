@@ -39,6 +39,9 @@ def build(target):
         if len(data) >= 20000:
             raise ValueError(f"Review {name} script length: {len(data)}")
         entries[f"scripts/{name}.py"] = data
+    for name, data in entries.items():
+        if any(0x3400 <= ord(c) <= 0x9fff for c in data.decode("utf-8")):
+            raise ValueError(f"Review non-English release text in {name}")
     with ZipFile(target, "x") as archive:
         for name, data in entries.items():
             entry = ZipInfo(name)

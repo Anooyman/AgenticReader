@@ -9,13 +9,13 @@ def build_documents(doc_name, chapters, agenda_dict):
     vector_db_docs = []
 
 
-    # 遍历每个章节
+    # Build two searchable records for each chapter.
     for title, summary in chapter_summaries.items():
         refactor_content = chapter_refactors.get(title, "")
         raw_data = raw_data_dict.get(title, {})
         pages = agenda_dict.get(title, [])
 
-        # Document 1: type="context" - 摘要作为检索内容
+        # Document 1: type="context" - embed the summary
         vector_db_docs.append(
             Document(
                 page_content=summary,
@@ -29,7 +29,7 @@ def build_documents(doc_name, chapters, agenda_dict):
             )
         )
 
-        # Document 2: type="title" - 标题作为检索内容
+        # Document 2: type="title" - embed the title
         vector_db_docs.append(
             Document(
                 page_content=title,
@@ -43,7 +43,7 @@ def build_documents(doc_name, chapters, agenda_dict):
             )
         )
 
-    # Document 3: type="structure" - 文档结构信息
+    # Document 3: type="structure" - store the full outline
     structure_doc = Document(
         page_content="Document Structure",
         metadata={

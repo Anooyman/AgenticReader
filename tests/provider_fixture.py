@@ -34,14 +34,14 @@ def respond(request):
                     if raw == page.get_pixmap(matrix=pymupdf.Matrix(3,3)).tobytes('png'):
                         result = text
                         break
-    elif '仅提取明确目录' in question:
+    elif 'Extract only an explicit table of contents' in question:
         result = '[]'
-    elif '提取本批正文' in question:
+    elif 'Find headings in this batch' in question:
         result = '[{"title":"River","page":1},{"title":"Forest","page":2},{"title":"Cloud","page":3}]'
-    elif question.startswith('请总结'):
-        result = question.split('的内容')[0][3:]
-    elif question.startswith('请重新整理'):
-        result = question.split('Content：')[-1]
+    elif question.startswith('Summarize the chapter titled '):
+        result = question.splitlines()[0].removeprefix('Summarize the chapter titled ')
+    elif question.startswith('Organize the following chapter pages.'):
+        result = question.split('Content: ')[-1]
     elif 'action_input' in question and '请选择下一步工具' in question:
         result = '{"action":"search_by_context","action_input":"woods"}'
     elif 'is_complete' in question:

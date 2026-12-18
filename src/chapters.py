@@ -12,10 +12,10 @@ def split_pdf_raw_data(pdf_raw_data, chunk_count=20):
 
 def extract_sections(batch, api, model, toc=False):
     combined = "\n\n".join(f"[Page {item['page']}]\n{item['data']}" for item in batch)
-    instruction = ("仅提取明确目录，若无目录返回空数组 []。若目录页码与物理页码不一致，返回 []。"
-                   if toc else "提取本批正文的实际章节标题或返回 []。")
+    instruction = ("Extract only an explicit table of contents. Return [] if missing or page numbering differs. "
+                   if toc else "Find headings in this batch of pages or return []. ")
     response = complete(api, model, CHAPTER_EXTRACT,
-                        instruction + "使用 [Page N] 的物理页码。\n" + combined)
+                        instruction + "Use the physical [Page N] labels.\n" + combined)
     # Some reasoning models prefix their structured output with a separate block.
     response = response.rsplit('</think>', 1)[-1]
     rows = json.loads(response[response.index('['):response.rindex(']')+1])
@@ -84,8 +84,8 @@ def chapters(folder, provider):
             if not cache.exists():
                 title = item['title']
                 content_values = list(item['data'].values())
-                summary_prompt = f"请总结{title}的内容，上下文如下：{content_values}"
-                refactor_prompt = f"请重新整理Content中的内容。\n\n Content：{content_values}"
+                summary_prompt = f"Summarize the chapter titled {title}\nPages: {content_values}"
+                refactor_prompt = f"Organize the following chapter pages.\n\nContent: {content_values}"
                 summary = pool.submit(complete, api, info['model'], CONTENT_SUMMARY, summary_prompt)
                 refactor = pool.submit(complete, api, info['model'], CONTENT_MERGE, refactor_prompt)
                 save(cache, dict(item, summary=summary.result(), refactor=refactor.result()))

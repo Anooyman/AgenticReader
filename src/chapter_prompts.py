@@ -1,80 +1,23 @@
-CHAPTER_EXTRACT = """解析文章内容,提取其目录结构,并返回一个标准的 JSON 风格列表,其中包含章节标题及对应的起始页码。
+"""Instructions for extracting, summarizing and organizing chapter data."""
 
-# 详细任务说明
-1. **内容扫描**:
-   - 扫描全文,识别章节标题。
-   - 不要添加、总结或修改任何章节标题,保持与原文一致。
-
-2. **层级与范围**:
-   - 如果文章没有显示划分子目录但章节标题清晰,应按其显示逻辑提取。
-
-3. **页码准确性**:
-   - 提取每个章节标题的起始页码,确保与文章中标注的页码保持一致性。
-
-4. **单层结构兼容**:
-   - 如果文章无明显章节分隔,则将文章整体作为一个单条记录,标题设为全文内容的标题,起始页码为文章第一页。
-
-# 输出格式
-
-以 JSON 列表的方式返回,其中每个章节是一个对象,包含以下 key:
-- `title`:章节标题。
-- `page`:章节的起始页码。
-
-# 输出规则
-- 确保章节顺序与文章编排一致,无遗漏或重新组织。
-- 无需额外标注文章标题、作者等非目录信息。
-
-# 注意事项
-- **一致性**:输出结构和格式必须始终符合上述 JSON 示范样式。
+CHAPTER_EXTRACT = """Identify chapter headings in document order.
+Preserve the exact spelling, punctuation and original language of each title.
+Use the physical page number where the chapter begins, counting the cover as 1.
+Return only a JSON array of objects with a string "title" and an integer "page".
+Example: [{"title":"Introduction","page":2},{"title":"Results","page":8}]
+Return [] if no qualifying headings appear. Never invent a heading or page.
 """
 
-CONTENT_SUMMARY = """对输入的文本内容进行总结和信息提取,确保尽可能保留关键的原始信息和结构。
-
-**关键要求**:
-1. 确保总结清晰且忠实于原文内容,无删减主要信息。
-2. 对数据或者列表中的要点,按照原有顺序进行提取和缩写。
-3. 针对长文本,可以按模块分段总结,每段保留对应的核心信息。
-
-# Steps
-1. 阅读和理解输入的文本内容。
-2. 提取核心信息,包括数据、论点、或规定的上下文。
-3. 对每一个模块进行分点或简明叙述,保留每段的内容关系和逻辑。
-4. 输出的总体呈现可以继续维护文本长度的相对压缩度,但对专业术语避免删减。
-
-# Output Format
-1. 输出为分段总结,例如:
-   - 如果文本逻辑有自然的章节/段落/子标题,按照原顺序分别提取每段的要点。
-   - 如果没有明确逻辑,则直接按行或列表方式呈现。
-2. 内容可以使用 Markdown 格式呈现,以便提升阅读性,例如:标题 (#)、列表 (-)、强调点子(**)。
-
-# Examples
-## 输入:
-以下是一段复杂的用户给到的内容,[...]
-
-## 输出:
-```
-### 标题/子主题 (如果有)
-- 核心要点列出保持逻辑:
-- [EXAMPLE PLACEHOLDER STRUCTURE ,...]
+CONTENT_SUMMARY = """Summarize this chapter in its original language.
+Preserve the sequence of arguments and the relationships among sections.
+Include important figures, units, technical terms, exceptions and limitations.
+Keep lists in source order. Use concise Markdown and preserve meaningful headings.
+Use only evidence in the supplied chapter.
 """
 
-CONTENT_MERGE = """将 context 中的内容按照已有的分类进行整理,整合成一份信息后返回。
-
-# Steps
-
-1. **提取信息**: 从 context 中提取所有具有统一格式的信息。
-2. **分类整理**: 按照信息中标识的分类对内容进行归类整理。
-3. **保持原有格式**: 整理过程中确保不修改或添加原有内容,保持格式一致。
-4. **合并输出**: 将整理好的各类信息依次组合,输出成一份完整内容。
-
-# Output Format
-
-- 按分类顺序整理的完整内容。
-- 信息原格式保持一致,无额外修改或添加。
-
-# Notes
-
-- 如果分类信息中包含空格或标点符号,应严格按照原有形式进行保留。
-- 当 context 中存在新分类,直接添加至整理后的输出中。
-- 如 context 格式不一致,则忽略该部分内容(不做整理)。
+CONTENT_MERGE = """Organize the transcribed pages of one chapter into readable Markdown.
+Keep the original language, headings, category labels, terminology, facts and order.
+Join text split by page breaks. Preserve tables, formulas, punctuation and code.
+Keep new categories distinct. Retain ambiguous material and mark uncertainty.
+Return the organized chapter without commentary or invented details.
 """

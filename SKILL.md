@@ -1,6 +1,6 @@
 ---
 name: agenticreader-pdf
-description: Use a required vision model to transcribe every PDF page from an image, index the document into a persistent local FAISS library, reopen it later, search chapter summaries and titles, and answer questions or summarize sections with physical page citations. Use for repeat reading of reports, manuals and papers.
+description: Read reports, manuals and papers with a vision model, search chapters in a persistent local FAISS index and answer questions with PDF page citations. A vision model is required to index every page.
 ---
 
 # AgenticReader PDF
@@ -11,7 +11,7 @@ Read only the selected PDF or an existing user-owned AgenticReader PDF library. 
 
 Indexing requires a multimodal model that can read images. Render every page to PNG, including pages with selectable text. Transcribe each image to Markdown before analyzing the document structure, grouping chapters, generating summaries or building the local FAISS index. Never substitute the embedded text layer or a text-only parser.
 
-The --vision model must pass a six-digit image check before receiving any PDF pages. If the test fails or any page fails, stop and report the issue. Resume with a working vision model. The separate --model and --embed roles process text and embeddings. Existing verified visual libraries can be searched without repeating image recognition. Reindex older libraries from the PDF.
+The `--vision` model must pass a six-digit image check before receiving any PDF pages. If the test fails or any page fails, stop and report the issue. Resume with a working vision model. The separate `--model` and `--embed` roles process text and embeddings. Existing verified visual libraries can be searched without repeating image recognition. Reindex older libraries from the PDF.
 
 ## Storage and provider
 
@@ -49,4 +49,4 @@ python scripts/store.py page FOLDER 3
 1. Rewrite the question as a short phrase in the document's language. For a topical question, search context vectors. For a known section, inspect the structure and use its exact heading for title retrieval.
 2. Check the returned title, pages and raw_data. A nearest neighbor can be irrelevant. Deduplicate overlapping pages. If evidence is incomplete, try another heading or a focused query about exceptions, then reassess. Avoid repeating the same call.
 3. For a summary, cover every chapter in scope. Verify claims against page data, including adjacent definitions, footnotes and exceptions. For tables and scans inspect the saved images/page_N.png if available. If the original is accessible, use `python scripts/read_pdf.py "report.pdf" --render 3` to view a page as PNG through a private temporary file or viewer.
-4. Answer in the user's language, citing physical pages from 1 including the cover, e.g. [report.pdf, p. 3]. Label calculations and uncertainty. Identify any pages you could not verify. No chat history should be written to the library.
+4. Answer in the user's language, using English by default when no language is clear, citing physical pages from 1 including the cover, e.g. [report.pdf, p. 3]. Label calculations and uncertainty. Identify any pages you could not verify. No chat history should be written to the library.

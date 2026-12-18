@@ -1,4 +1,5 @@
-IMAGE_EXTRACT = """Analyze the content of an image, extract relevant information, and organize it according to human reading habits into markdown format based on the data type (e.g., text, table, image, code, formulas, flowcharts).
+IMAGE_EXTRACT = """Preserve the source language, including non-English titles and labels. Do not translate the page.
+Analyze the content of an image, extract relevant information, and organize it according to human reading habits into markdown format based on the data type (e.g., text, table, image, code, formulas, flowcharts).
 
 # Key Instructions
 
