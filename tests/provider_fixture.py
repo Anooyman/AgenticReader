@@ -21,7 +21,19 @@ def respond(request):
     if isinstance(question, list):
         raw = base64.b64decode(question[-1]['image_url']['url'].split(',')[1])
         assert pymupdf.Pixmap(raw).width > 0
-        result = 'Cloud image with rain.'
+        if 'six digits' in question[0]['text']:
+            assert '123456' not in question[0]['text']
+            result = '123456'
+        else:
+            # Match actual rendered PNG bytes, independent of worker order.
+            result = 'Drawing'
+            with pymupdf.open() as doc:
+                for text in ('Fresh water', 'Pine trees', 'Rain clouds'):
+                    page = doc.new_page()
+                    page.insert_text((42,80), text)
+                    if raw == page.get_pixmap(matrix=pymupdf.Matrix(3,3)).tobytes('png'):
+                        result = text
+                        break
     elif '仅提取明确目录' in question:
         result = '[]'
     elif '提取本批正文' in question:
@@ -47,5 +59,5 @@ if __name__ == '__main__':
     import runpy
     from unittest.mock import patch
     sys.argv.pop(0)
-    with patch.object(httpx.HTTPTransport, 'handle_request', lambda self, request: respond(request)):
+    with patch('secrets.randbelow', return_value=23456), patch.object(httpx.HTTPTransport, 'handle_request', lambda self, request: respond(request)):
         runpy.run_path(sys.argv[0],run_name='__main__')

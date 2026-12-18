@@ -1,5 +1,5 @@
 """AgenticReader VectorDBClient for a single PDF, with portable JSON metadata."""
-from src.runtime import argparse, client, config, digest, load, output, Path, profile, save
+from src.runtime import require_vision, argparse, client, config, digest, load, output, Path, profile, save
 from src.documents import build_documents
 import hashlib
 import faiss
@@ -54,6 +54,7 @@ def checksums(folder):
 
 
 def verify(folder):
+    require_vision(load(folder / 'document.json'))
     meta = load(folder / 'index.json')
     if checksums(folder) != meta['files'] or digest(folder / 'index.faiss') != meta['sha256']:
         raise ValueError('Index or source data changed. Rebuild in a fresh library.')
@@ -147,8 +148,14 @@ def options(p):
 def run(args):
     path = args.folder
     if args.action == 'list':
-        return [dict(folder=str(p.parent.resolve()), name=load(p.parent/'document.json')['name'])
-                for p in sorted(path.glob('*/index.json')) if not p.parent.is_symlink()]
+        results = []
+        for p in sorted(path.glob('*/index.json')):
+            if p.parent.is_symlink():
+                continue
+            info = load(p.parent / 'document.json')
+            if info.get('version') == 3 and info.get('mode') == 'vision':
+                results.append(dict(folder=str(p.parent.resolve()), name=info['name']))
+        return results
     if args.action == 'build':
         return build(path, args.provider)
     if args.action in ('structure','page'):

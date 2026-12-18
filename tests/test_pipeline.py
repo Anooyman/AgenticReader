@@ -30,13 +30,16 @@ class Pipeline(unittest.TestCase):
             doc.save(self.pdf)
         transport = patch.object(httpx.HTTPTransport, 'handle_request',
                                  lambda obj, request: respond(request))
+        nonce = patch('secrets.randbelow', return_value=23456)
+        nonce.start()
+        self.addCleanup(nonce.stop)
         transport.start()
         self.addCleanup(transport.stop)
 
-    def extract(self, mode='text'):
+    def extract(self):
         parser = parse.argparse.ArgumentParser()
         parse.options(parser)
-        return parse.extract(parser.parse_args([str(self.pdf),'--library',str(self.library),'--mode',mode]))
+        return parse.extract(parser.parse_args([str(self.pdf),'--library',str(self.library)]))
 
     def index(self):
         folder = self.extract()
@@ -86,12 +89,28 @@ class Pipeline(unittest.TestCase):
             doc.new_page().insert_text((30,70),'native')
             doc.new_page().draw_rect((40,40,100,100))
             doc.save(self.pdf)
-        with self.assertRaisesRegex(ValueError, 'no text'):
-            self.extract('text')
-        folder = self.extract('hybrid')
-        self.assertEqual([r['source'] for r in store.load(folder/'data.json')],['text','vision'])
-        folder = self.extract('vision')
+        folder = self.extract()
+        rows = store.load(folder / 'data.json')
+        self.assertEqual([r['source'] for r in rows],['vision','vision'])
+        self.assertEqual(rows[0]['data'], 'Drawing')
         self.assertEqual(len(list((folder/'images').glob('*.png'))),2)
+
+    def test_reject_text_model_before_pdf(self):
+        for response in (dict(return_value='Cannot view images'), dict(side_effect=ValueError('unsupported'))):
+            with patch.object(parse, 'complete', **response) as call:
+                with self.assertRaisesRegex(ValueError, 'Vision check failed'):
+                    self.extract()
+                self.assertEqual(call.call_count, 1)
+                self.assertFalse(self.library.exists())
+
+    def test_reject_legacy_index(self):
+        folder = self.index()
+        info = store.load(folder/'document.json')
+        store.save(folder/'document.json', dict(info,version=2,mode='text'))
+        with self.assertRaisesRegex(ValueError,'Reindex'):
+            store.verify(folder)
+        with self.assertRaisesRegex(ValueError,'Reindex'):
+            store.build(folder,'ollama')
 
     def test_isolated_zip_restart(self):
         archive = self.root/'reader.zip'
@@ -105,7 +124,7 @@ class Pipeline(unittest.TestCase):
                     script,*args],cwd=scratch,capture_output=True,timeout=90,text=True)
                 self.assertEqual(proc.returncode,0,proc.stderr)
                 return json.loads(proc.stdout)
-        folder = Path(run('parse',self.pdf,'--library',self.library,'--mode','text')['folder'])
+        folder = Path(run('parse',self.pdf,'--library',self.library)['folder'])
         run('chapters',folder)
         self.assertFalse(run('store','build',folder)['reused'])
         self.assertEqual(faiss.read_index(str(folder/'index.faiss')).ntotal,7)

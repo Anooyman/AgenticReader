@@ -22,8 +22,8 @@ python reader.py page FOLDER 3
 python reader.py ask FOLDER "等待时间缩短了多少？结果适用于哪些人？"
 ```
 
-- 默认 `--mode vision` 用 PyMuPDF 逐页渲染，交给多模态模型提取 Markdown。`--dpi 216` 可调整，最长边限制 4800 像素。`--jobs 1` 可降低视觉并发。图表、复杂排版或扫描件请用 vision，并检查保存的图片。
-- `--mode hybrid` 仅在没有文字层的页调用视觉模型。`--mode text` 遇到无文本页会停止。两者都可能漏掉图表，依然需要章节模型和嵌入模型。
+- **建库必须使用能识别图片的视觉模型**。解析前用随机六位数字图片校验 `--vision`，不通过则停止，不发送用户页面。即使 PDF 有可选文字，也会逐页渲染为 PNG，识图转成 Markdown 后再划分章节、生成摘要和构建 FAISS。没有纯文本或混合模式。首次使用需从原 PDF 重建旧版索引。
+- `--model` 用于处理识别后的文字，`--embed` 用于向量化。已完成的本版文档库可直接检索。视觉校验不能保证复杂表格和公式的精度，请回看保存的页图。`--dpi 216` 可调整，最长边限制 4800 像素。`--jobs 1` 可降低视觉并发。
 - 默认连接本机 Ollama 的 OpenAI 兼容端点。若明确允许发往 OpenAI，在本地环境设置 OPENAI_API_KEY，索引时传入 `--provider openai --vision gpt-4o-mini --model gpt-4o-mini --embed text-embedding-3-small`。检索和 ask 同样传 `--provider openai`。可能产生费用，页面、文本和问题可能发送给提供方。只支持这两种适配器。模型输出、上下文长度和视觉质量仍影响效果。
 - 文档库不需要常驻服务。读取已存页、目录与列出文档不调用模型。语义或标题查询仍要用建库时的嵌入模型编码新问题。ask 还需要对话模型。
 

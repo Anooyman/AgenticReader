@@ -48,37 +48,24 @@ class ReaderTests(unittest.TestCase):
 
     def test_page_range_and_no_side_effects(self):
         before = {p.name: p.read_bytes() for p in self.root.iterdir()}
-        _, first, second, counts = self.invoke("--read", "--pages", "1-2")
-        self.assertEqual(first["text"], "Return window: 30 days")
-        self.assertEqual(second, dict(page=2, text="特价商品除外"))
-        self.assertEqual(counts["pages_checked"], 2)
+        self.invoke("--render", "2")
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.iterdir()})
 
-    def test_search(self):
-        for query, expected in [("RETURN  Window", 1), ("商品", 2)]:
-            _, match, warning, counts = self.invoke("--find", query)
-            self.assertEqual(match["page"], expected)
-            self.assertEqual(warning["page"], 3)
-            self.assertEqual(counts["matching_pages"], 1)
-            self.assertEqual(counts["without_text"], 1)
-        self.assertEqual(self.invoke("--find", "missing")[-1]["matching_pages"], 0)
+    def test_no_text_shortcut(self):
+        for flag in ("--read", "--find"):
+            self.invoke(flag, error=True)
 
     def test_scan(self):
-        _, warning, counts = self.invoke("--read", "--pages", "3")
-        self.assertIn("warning", warning)
-        self.assertEqual(counts["without_text"], 1)
         png = self.invoke("--render", "3")
         self.assertTrue(png.startswith(b"\x89PNG"))
         self.assertGreater(pymupdf.Pixmap(png).width, 500)
 
     def test_bad_arguments(self):
-        for pages in ["0", "2-1", "1-4", "2-", "-1", "x"]:
-            self.invoke("--read", "--pages", pages, error=True)
-        self.invoke("--render", "0", error=True)
-        self.invoke("--find", "  ", error=True)
+        for n in ('0', '-1', '4'):
+            self.invoke("--render", n, error=True)
 
     def test_bad_inputs(self):
-        self.assertIn("unlocked", self.invoke("--read", path=self.root / "locked.pdf", error=True))
+        self.assertIn("unlocked", self.invoke("--info", path=self.root / "locked.pdf", error=True))
         self.invoke("--info", path=self.root / "missing.pdf", error=True)
         self.invoke("--info", path=self.script, error=True)
         self.pdf.write_bytes(b"broken")

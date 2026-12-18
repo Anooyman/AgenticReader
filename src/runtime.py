@@ -52,8 +52,14 @@ def config(parser):
     parser.add_argument('--provider', choices=['ollama', 'openai'], default='ollama')
 
 
+def require_vision(info):
+    if info.get('version') != 3 or info.get('mode') != 'vision':
+        raise ValueError('Reindex this PDF with the vision-required edition.')
+
+
 def profile(folder, provider):
     info = load(folder / 'document.json')
+    require_vision(info)
     if info['provider'] != provider:
         raise ValueError('Provider mismatch. Pass the original provider explicitly.')
     return info
