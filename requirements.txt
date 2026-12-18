@@ -1,1 +1,7 @@
 PyMuPDF>=1.26.3,<2
+faiss-cpu>=1.11,<2
+numpy>=1.26,<3
+langchain-core>=0.3.66,<1
+langchain-community>=0.3.27,<0.4
+openai>=1.95.1,<2
+httpx>=0.28,<1

@@ -1,0 +1,3 @@
+class ProcessingLimits:
+    MAX_RETRIEVAL_ITERATIONS = 10
+    MAX_PERSISTENT_HISTORY_LENGTH = 10
